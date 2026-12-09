@@ -14,9 +14,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
-      PA_HOST: ${{ vars.PA_HOST || 'www.pythonanywhere.com' }}
-      PA_USER: ${{ vars.PA_USER }}
-      PA_DOMAIN: ${{ vars.PA_DOMAIN }}
+      PA_HOST: ${{ secrets.PA_HOST || 'www.pythonanywhere.com' }}
+      PA_USER: ${{ secrets.PA_USER }}
+      PA_DOMAIN: ${{ secrets.PA_DOMAIN }}
       PA_TOKEN: ${{ secrets.PA_API_TOKEN }}
     steps:
       - name: Find running Bash console
