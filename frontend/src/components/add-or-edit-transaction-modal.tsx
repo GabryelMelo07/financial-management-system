@@ -10,7 +10,6 @@ import {
   Banknote,
   CreditCard,
   Loader2,
-  QrCode,
   type LucideIcon,
 } from 'lucide-react';
 import { Label } from '@/components/ui/label';
@@ -42,8 +41,13 @@ const typeOptions: { value: TransactionType; label: string; icon: LucideIcon; ac
   { value: 'expense', label: 'Despesa', icon: ArrowDownRight, active: 'border-expense bg-expense-muted text-expense' },
 ];
 
-const paymentOptions: { value: PaymentMethod; label: string; icon: LucideIcon }[] = [
-  { value: 'pix', label: 'Pix', icon: QrCode },
+// Símbolo oficial do Pix (recorte do logo em public/pix-icon.svg); decorativo, o texto "Pix" identifica.
+const PixIcon = ({ className }: { className?: string }) => (
+  <img src="/pix-icon.svg" alt="" aria-hidden className={className} />
+);
+
+const paymentOptions: { value: PaymentMethod; label: string; icon: LucideIcon | typeof PixIcon }[] = [
+  { value: 'pix', label: 'Pix', icon: PixIcon },
   { value: 'card', label: 'Cartão', icon: CreditCard },
   { value: 'cash', label: 'Dinheiro', icon: Banknote },
 ];
@@ -340,7 +344,7 @@ export default function AddOrEditTransactionModal({
           <Textarea
             id="description"
             rows={2}
-            placeholder="Ex.: troca de pneu do Gol"
+            placeholder="Ex.: Troca de pneu de carro"
             value={description}
             onChange={(e) => setDescription(e.target.value)}
             className="field-sizing-fixed resize-none"
