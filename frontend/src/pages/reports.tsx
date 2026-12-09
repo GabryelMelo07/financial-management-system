@@ -1,8 +1,8 @@
 import api from '@/lib/api';
-import { cn, formatCurrencyBRL, monthNames, parseDate } from '@/lib/utils';
+import { cn, formatCurrencyBRL, monthNames } from '@/lib/utils';
 import { useEffect, useMemo, useState } from 'react';
 import type { ChartsData, TransactionsSummary } from '@/lib/types';
-import { BarChart3, DollarSign, PieChart, TrendingDown, TrendingUp } from 'lucide-react';
+import { BarChart3, ChevronLeft, ChevronRight, DollarSign, PieChart, TrendingDown, TrendingUp } from 'lucide-react';
 import { Bar, BarChart, CartesianGrid, XAxis, YAxis } from 'recharts';
 import {
   type ChartConfig,
@@ -14,6 +14,8 @@ import {
 } from '@/components/ui/chart';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
+import { Button } from '@/components/ui/button';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useRefreshContext } from '@/context/PageRefreshContext';
 import Money from '@/components/money';
 import StatCard from '@/components/stat-card';
@@ -130,34 +132,125 @@ const rank = (data: Record<string, number> | undefined, total: number): Ranked[]
 
 const ChartSkeleton = () => <Skeleton className={cn(CHART_HEIGHT, 'w-full')} />;
 
+// Meses como 'YYYY-MM' (comparáveis como string).
+const currentMonth = () => new Date().toLocaleDateString('sv-SE').slice(0, 7);
+
+const shiftMonth = (ym: string, delta: number) => {
+  const [y, m] = ym.split('-').map(Number);
+  const d = new Date(y, m - 1 + delta, 1);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+};
+
+const monthTitle = (ym: string) => {
+  const [y, m] = ym.split('-').map(Number);
+  const text = new Date(y, m - 1, 1).toLocaleDateString('pt-BR', { month: 'long', year: 'numeric' });
+  return text.charAt(0).toUpperCase() + text.slice(1);
+};
+
+/** ‹ mês › — setas para meses vizinhos e lista para pular direto. */
+function MonthNavigator({
+  value,
+  min,
+  max,
+  onChange,
+}: {
+  value: string;
+  min: string;
+  max: string;
+  onChange: (month: string) => void;
+}) {
+  const options = useMemo(() => {
+    const list: string[] = [];
+    for (let m = max; m >= min; m = shiftMonth(m, -1)) list.push(m);
+    return list;
+  }, [min, max]);
+
+  return (
+    <div className="grid w-full grid-cols-[auto_1fr_auto] items-center gap-2 sm:w-auto">
+      <Button
+        variant="outline"
+        size="icon"
+        className="size-11 bg-card md:size-10"
+        aria-label="Mês anterior"
+        disabled={value <= min}
+        onClick={() => onChange(shiftMonth(value, -1))}
+      >
+        <ChevronLeft aria-hidden />
+      </Button>
+      <Select value={value} onValueChange={onChange}>
+        <SelectTrigger aria-label="Mês do relatório" className="w-full bg-card font-medium sm:w-52">
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent className="max-h-72">
+          {options.map((m) => (
+            <SelectItem key={m} value={m}>
+              {monthTitle(m)}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+      <Button
+        variant="outline"
+        size="icon"
+        className="size-11 bg-card md:size-10"
+        aria-label="Próximo mês"
+        disabled={value >= max}
+        onClick={() => onChange(shiftMonth(value, 1))}
+      >
+        <ChevronRight aria-hidden />
+      </Button>
+    </div>
+  );
+}
+
 export default function Reports() {
   const [summary, setSummary] = useState<TransactionsSummary | null>(null);
   const [chartsData, setChartsData] = useState<ChartsData | null>(null);
   const [categoryTab, setCategoryTab] = useState<'income' | 'expense'>('income');
+  const [month, setMonth] = useState(currentMonth);
+  const [range, setRange] = useState<{ first: string | null; last: string | null } | null>(null);
   const { refreshKey, triggerRefresh } = useRefreshContext();
+
+  // Limites da navegação: do primeiro mês com dados até o último (ou o atual, se for depois).
+  useEffect(() => {
+    api
+      .get<{ first: string | null; last: string | null }>('/api/transactions/months')
+      .then((r) => setRange(r.data))
+      .catch((error) => loadError('os meses disponíveis', error));
+  }, [refreshKey]);
+
+  const today = currentMonth();
+  const minMonth = range?.first && range.first < today ? range.first : today;
+  const maxMonth = range?.last && range.last > today ? range.last : today;
+
+  // Trocar de mês limpa os dados (skeleton) para não mostrar o mês anterior com o rótulo novo.
+  const changeMonth = (next: string) => {
+    setMonth(next);
+    setSummary(null);
+    setChartsData(null);
+  };
 
   useEffect(() => {
     let ignore = false;
     api
-      .get<TransactionsSummary>('/api/transactions/summary', { params: { type: 'monthly' } })
+      .get<TransactionsSummary>('/api/transactions/summary', { params: { type: 'monthly', month } })
       .then((r) => !ignore && setSummary(r.data))
       .catch((error) => !ignore && loadError('o resumo do mês', error, triggerRefresh));
     api
-      .get<ChartsData>('/api/transactions/charts')
+      .get<ChartsData>('/api/transactions/charts', { params: { month } })
       .then((r) => !ignore && setChartsData(r.data))
       .catch((error) => !ignore && loadError('os gráficos', error, triggerRefresh));
     return () => {
       ignore = true;
     };
-  }, [refreshKey, triggerRefresh]);
+  }, [month, refreshKey, triggerRefresh]);
 
   const income = summary?.total_income ?? 0;
   const expense = Math.abs(summary?.total_expense ?? 0);
   const diff = summary?.differences;
 
-  const monthLabel = summary?.start_date
-    ? parseDate(summary.start_date).toLocaleDateString('pt-BR', { month: 'long', year: 'numeric' })
-    : '';
+  const monthLabel = monthTitle(month);
+  const year = month.slice(0, 4);
 
   const daily = useMemo<Series[]>(
     () =>
@@ -213,7 +306,8 @@ export default function Reports() {
     <div className="space-y-6">
       <PageHeader
         title="Relatórios"
-        description={monthLabel ? <span className="inline-block first-letter:uppercase">{monthLabel}</span> : 'Desempenho do mês e do ano'}
+        description="Desempenho do mês e do ano"
+        actions={<MonthNavigator value={month} min={minMonth} max={maxMonth} onChange={changeMonth} />}
       />
 
       {/* KPIs do mês — mesmo padrão do Painel */}
@@ -257,7 +351,7 @@ export default function Reports() {
       <Card>
         <CardHeader>
           <CardTitle>Receitas e despesas por dia</CardTitle>
-          <CardDescription>Dia a dia do mês atual</CardDescription>
+          <CardDescription>Dia a dia de {monthLabel.toLowerCase()}</CardDescription>
         </CardHeader>
         <CardContent>
           {!chartsData ? (
@@ -266,7 +360,7 @@ export default function Reports() {
             <IncomeExpenseChart
               data={daily}
               labelPrefix="Dia "
-              summary={`Receitas e despesas por dia do mês: receita total ${formatCurrencyBRL(income)}, despesa total ${formatCurrencyBRL(expense)}.`}
+              summary={`Receitas e despesas por dia em ${monthLabel}: receita total ${formatCurrencyBRL(income)}, despesa total ${formatCurrencyBRL(expense)}.`}
             />
           ) : (
             <EmptyState icon={BarChart3} title="Nenhuma movimentação no mês" />
@@ -303,8 +397,8 @@ export default function Reports() {
       {/* Ano */}
       <Card>
         <CardHeader>
-          <CardTitle>Receitas e despesas no ano</CardTitle>
-          <CardDescription>Totais por mês do ano atual</CardDescription>
+          <CardTitle>Receitas e despesas em {year}</CardTitle>
+          <CardDescription>Totais por mês</CardDescription>
         </CardHeader>
         <CardContent>
           {!chartsData ? (
@@ -312,7 +406,7 @@ export default function Reports() {
           ) : hasAnnual ? (
             <IncomeExpenseChart
               data={annual}
-              summary={`Receitas e despesas por mês no ano: receita total ${formatCurrencyBRL(annualIncome)}, despesa total ${formatCurrencyBRL(annualExpense)}.`}
+              summary={`Receitas e despesas por mês em ${year}: receita total ${formatCurrencyBRL(annualIncome)}, despesa total ${formatCurrencyBRL(annualExpense)}.`}
             />
           ) : (
             <EmptyState icon={BarChart3} title="Nenhuma movimentação no ano" />

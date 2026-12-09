@@ -4,10 +4,45 @@ from app.models.transaction import Transaction, TransactionType
 from app.models.category import Category
 from app.schemas import transaction_model, transaction_list_model
 from app.extensions import db
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from sqlalchemy import func, or_
 
 ns = Namespace('transactions', description='Transactions operations')
+
+
+def month_bounds(year, month):
+    """Primeiro e último dia do mês."""
+    start = date(year, month, 1)
+    next_month = date(year + 1, 1, 1) if month == 12 else date(year, month + 1, 1)
+    return start, next_month - timedelta(days=1)
+
+
+def selected_month():
+    """Mês do query param `month` (YYYY-MM); padrão = mês atual."""
+    value = request.args.get('month')
+    if not value:
+        today = datetime.now().date()
+        return today.year, today.month
+    try:
+        parsed = datetime.strptime(value, '%Y-%m')
+    except ValueError:
+        abort(400, message="Mês inválido. Use o formato YYYY-MM.")
+    return parsed.year, parsed.month
+
+
+@ns.route('/months')
+class AvailableMonths(Resource):
+    def get(self):
+        """Primeiro e último mês com transações (YYYY-MM), para limitar a navegação entre relatórios"""
+        first, last = db.session.query(
+            func.min(Transaction.transaction_date),
+            func.max(Transaction.transaction_date)
+        ).one()
+        return {
+            'first': first.strftime('%Y-%m') if first else None,
+            'last': last.strftime('%Y-%m') if last else None,
+        }
+
 
 @ns.route('/recent')
 class RecentTransactions(Resource):
@@ -58,25 +93,11 @@ class MonthlySummary(Resource):
                 'profit_margin_percent': profit_margin
             }
         elif summary_type == 'monthly':
-            start_date = datetime(now.year, now.month, 1).date()
-            if now.month == 12:
-                next_month = datetime(now.year + 1, 1, 1).date()
-            else:
-                next_month = datetime(now.year, now.month + 1, 1).date()
-            end_date = next_month - timedelta(days=1)
-
-            if now.month == 1:
-                prev_month = 12
-                prev_year = now.year - 1
-            else:
-                prev_month = now.month - 1
-                prev_year = now.year
-            prev_start_date = datetime(prev_year, prev_month, 1).date()
-            if prev_month == 12:
-                next_of_prev = datetime(prev_year + 1, 1, 1).date()
-            else:
-                next_of_prev = datetime(prev_year, prev_month + 1, 1).date()
-            prev_end_date = next_of_prev - timedelta(days=1)
+            year, month = selected_month()
+            start_date, end_date = month_bounds(year, month)
+            prev_start_date, prev_end_date = month_bounds(
+                year - 1 if month == 1 else year, 12 if month == 1 else month - 1
+            )
 
             income = get_sum('income', start_date, end_date)
             expense = get_sum('expense', start_date, end_date)
@@ -109,16 +130,9 @@ class MonthlySummary(Resource):
 @ns.route('/charts')
 class ChartData(Resource):
     def get(self):
-        """Get chart data for monthly and annual financial summary"""
-        now = datetime.now()
-        year = now.year
-        month = now.month
-
-        start_of_month = datetime(year, month, 1)
-        if month == 12:
-            end_of_month = datetime(year + 1, 1, 1) - timedelta(days=1)
-        else:
-            end_of_month = datetime(year, month + 1, 1) - timedelta(days=1)
+        """Get chart data for monthly and annual financial summary (query param `month`=YYYY-MM, padrão mês atual)"""
+        year, month = selected_month()
+        start_of_month, end_of_month = month_bounds(year, month)
 
         daily_data = db.session.query(
             func.date(Transaction.transaction_date).label('date'),
