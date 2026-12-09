@@ -20,6 +20,7 @@ import StatCard from '@/components/stat-card';
 import PageHeader from '@/components/page-header';
 import EmptyState from '@/components/empty-state';
 import { useMediaQuery } from '@/lib/use-media-query';
+import { loadError } from '@/lib/toast';
 
 const chartConfig = {
   receita: { label: 'Receita', color: 'var(--income)' },
@@ -133,22 +134,22 @@ export default function Reports() {
   const [summary, setSummary] = useState<TransactionsSummary | null>(null);
   const [chartsData, setChartsData] = useState<ChartsData | null>(null);
   const [categoryTab, setCategoryTab] = useState<'income' | 'expense'>('income');
-  const { refreshKey } = useRefreshContext();
+  const { refreshKey, triggerRefresh } = useRefreshContext();
 
   useEffect(() => {
     let ignore = false;
     api
       .get<TransactionsSummary>('/api/transactions/summary', { params: { type: 'monthly' } })
       .then((r) => !ignore && setSummary(r.data))
-      .catch((error) => console.error('Erro ao buscar resumo mensal:', error));
+      .catch((error) => !ignore && loadError('o resumo do mês', error, triggerRefresh));
     api
       .get<ChartsData>('/api/transactions/charts')
       .then((r) => !ignore && setChartsData(r.data))
-      .catch((error) => console.error('Erro ao buscar dados dos gráficos:', error));
+      .catch((error) => !ignore && loadError('os gráficos', error, triggerRefresh));
     return () => {
       ignore = true;
     };
-  }, [refreshKey]);
+  }, [refreshKey, triggerRefresh]);
 
   const income = summary?.total_income ?? 0;
   const expense = Math.abs(summary?.total_expense ?? 0);
@@ -284,7 +285,7 @@ export default function Reports() {
               aria-selected={categoryTab === tone}
               onClick={() => setCategoryTab(tone)}
               className={cn(
-                'h-10 cursor-pointer rounded-md text-sm font-medium transition-colors outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50',
+                'h-11 cursor-pointer rounded-md text-sm font-medium transition-colors outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50',
                 categoryTab === tone ? 'bg-card text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'
               )}
             >

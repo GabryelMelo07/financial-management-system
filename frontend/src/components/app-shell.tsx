@@ -1,4 +1,4 @@
-import type { Page } from '@/lib/types';
+﻿import type { Page } from '@/lib/types';
 import { cn } from '@/lib/utils';
 import { useTheme } from '@/context/ThemeProvider';
 import { Button } from '@/components/ui/button';
@@ -103,7 +103,7 @@ export default function AppShell({
       {/* Mobile: header compacto */}
       <header className="sticky top-0 z-30 border-b bg-background/85 pt-[env(safe-area-inset-top)] backdrop-blur lg:hidden">
         <div className="flex h-14 items-center gap-3 px-4">
-          <a href="#/painel" className={cn('rounded-md', focusRing)}>
+          <a href="#/painel" className={cn('flex h-11 items-center rounded-md', focusRing)}>
             <BrandLogo variant="mark" />
           </a>
           <span className="flex-1 truncate font-heading text-lg font-semibold">

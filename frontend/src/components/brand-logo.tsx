@@ -1,4 +1,4 @@
-import { cn } from '@/lib/utils';
+﻿import { cn } from '@/lib/utils';
 
 // Dimensões = viewBox dos SVGs originais (evita layout shift).
 const variants = {
@@ -20,7 +20,7 @@ export default function BrandLogo({
   return (
     <>
       <img {...common} src={`${src}.svg`} alt="Renato Borracharia" className={cn(common.className, 'dark:hidden')} />
-      <img {...common} src={`${src}-dark.svg`} alt="" aria-hidden className={cn(common.className, 'hidden dark:block')} />
+      <img {...common} src={`${src}-dark.svg`} alt="Renato Borracharia" className={cn(common.className, 'hidden dark:block')} />
     </>
   );
 }

@@ -24,6 +24,7 @@ import TransactionItem from '@/components/transaction-item';
 
 import { actualDate } from '@/lib/utils';
 import { useRefreshContext } from '@/context/PageRefreshContext';
+import { loadError } from '@/lib/toast';
 
 export default function Dashboard() {
   const [recentTransactions, setRecentTransactions] = useState<Transaction[]>([]);
@@ -44,16 +45,16 @@ export default function Dashboard() {
   const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false);
   const [selectedTransaction, setSelectedTransaction] = useState<Transaction | null>(null);
   const [newTransactionType, setNewTransactionType] = useState<TransactionType | null>(null);
-  const { refreshKey } = useRefreshContext();
+  const { refreshKey, triggerRefresh } = useRefreshContext();
 
   const fetchTransactions = useCallback(async () => {
     try {
       const response = await api.get('/api/transactions/recent');
       setRecentTransactions(response.data);
-    } catch (error: any) {
-      console.error('Erro ao buscar transações recentes:', error);
+    } catch (error) {
+      loadError('as transações recentes', error, triggerRefresh);
     }
-  }, []);
+  }, [triggerRefresh]);
 
   const fetchSummary = useCallback(async () => {
     try {
@@ -64,10 +65,10 @@ export default function Dashboard() {
       });
 
       setSummary(response.data);
-    } catch (error: any) {
-      console.error('Erro ao buscar resumo financeiro:', error);
+    } catch (error) {
+      loadError('o resumo do dia', error, triggerRefresh);
     }
-  }, []);
+  }, [triggerRefresh]);
 
   useEffect(() => {
     Promise.all([fetchTransactions(), fetchSummary()]).finally(() => setLoading(false));
@@ -151,7 +152,7 @@ export default function Dashboard() {
           <CardTitle className="text-base">Transações recentes</CardTitle>
           <a
             href="#/transacoes"
-            className="-my-2 rounded-md px-2 py-2 text-sm font-medium text-muted-foreground outline-none hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50"
+            className="-my-3 inline-flex h-11 items-center rounded-md px-3 text-sm font-medium text-muted-foreground outline-none hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50"
           >
             Ver todas
           </a>

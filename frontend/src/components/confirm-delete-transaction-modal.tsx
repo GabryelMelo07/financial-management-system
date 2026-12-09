@@ -1,5 +1,6 @@
-import api from '@/lib/api';
+﻿import api from '@/lib/api';
 import { useState } from 'react';
+import { toast } from 'sonner';
 import { Loader2, Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import ResponsiveModal from '@/components/responsive-modal';
@@ -35,6 +36,7 @@ export default function DeleteConfirmationModal({
       await api.delete(`/api/transactions/${transaction.id}`);
       setDeleting(false);
       onOpenChange(false);
+      toast.success('Transação excluída');
       triggerRefresh();
     } catch (err) {
       console.error('Erro ao excluir transação:', err);

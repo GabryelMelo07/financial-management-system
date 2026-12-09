@@ -1,5 +1,7 @@
-import api from '@/lib/api';
+﻿import api from '@/lib/api';
 import { isAxiosError } from 'axios';
+import { toast } from 'sonner';
+import { loadError } from '@/lib/toast';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import {
   AlertCircle,
@@ -89,7 +91,7 @@ export default function AddOrEditTransactionModal({
     api
       .get('/api/categories')
       .then((response) => setCategories(response.data))
-      .catch((error) => console.error('Erro ao buscar categorias:', error));
+      .catch((error) => loadError('as categorias', error));
   }, [open]);
 
   const reset = () => {
@@ -148,6 +150,7 @@ export default function AddOrEditTransactionModal({
       setSaving(false);
       onOpenChange(false);
       if (!isEdit) reset();
+      toast.success(isEdit ? 'Transação atualizada' : 'Transação lançada');
       triggerRefresh();
     } catch (error) {
       console.error('Erro ao salvar transação:', error);

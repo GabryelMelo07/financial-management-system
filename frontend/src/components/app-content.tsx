@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+﻿import { lazy, Suspense, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 
 import Dashboard from '@/pages/dashboard';
 import Transactions from '@/pages/transactions';
-import Reports from '@/pages/reports';
+// Relatórios carrega sob demanda: Recharts é a maior parte do bundle e só essa página usa.
+const Reports = lazy(() => import('@/pages/reports'));
 
 import AppShell from '@/components/app-shell';
 import AddOrEditTransactionModal from '@/components/add-or-edit-transaction-modal';
@@ -64,7 +65,9 @@ export default function AppContent() {
         className="outline-none lg:pl-60"
       >
         <div className="mx-auto max-w-6xl px-4 pt-6 pb-[calc(9rem+env(safe-area-inset-bottom))] sm:px-6 lg:pt-8 lg:pb-8">
-          <CurrentPage />
+          <Suspense fallback={null}>
+            <CurrentPage />
+          </Suspense>
         </div>
       </main>
 

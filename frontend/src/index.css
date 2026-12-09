@@ -173,3 +173,16 @@
     font-family: var(--font-heading);
   }
 }
+
+/* Movimento reduzido: anula animações/transições (dialogs, sheets, skeleton, escala do botão).
+   Durações ~0 em vez de "none" para o Radix ainda receber animationend e desmontar. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::before,
+  ::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

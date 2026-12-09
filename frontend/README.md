@@ -1,69 +1,33 @@
-# React + TypeScript + Vite
+# Frontend — Renato Borracharia FMS
 
-This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
+SPA de controle financeiro (lançamentos, painel do dia, relatórios). Em produção o Flask serve o build de `frontend/dist`.
 
-Currently, two official plugins are available:
+## Stack
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Babel](https://babeljs.io/) for Fast Refresh
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/) for Fast Refresh
+React 19 · TypeScript · Vite 7 · Tailwind CSS v4 · shadcn/ui (Radix) · lucide-react · Recharts · sonner (toasts) · axios.
 
-## Expanding the ESLint configuration
+## Rodando
 
-If you are developing a production application, we recommend updating the configuration to enable type-aware lint rules:
-
-```js
-export default tseslint.config([
-  globalIgnores(['dist']),
-  {
-    files: ['**/*.{ts,tsx}'],
-    extends: [
-      // Other configs...
-
-      // Remove tseslint.configs.recommended and replace with this
-      ...tseslint.configs.recommendedTypeChecked,
-      // Alternatively, use this for stricter rules
-      ...tseslint.configs.strictTypeChecked,
-      // Optionally, add this for stylistic rules
-      ...tseslint.configs.stylisticTypeChecked,
-
-      // Other configs...
-    ],
-    languageOptions: {
-      parserOptions: {
-        project: ['./tsconfig.node.json', './tsconfig.app.json'],
-        tsconfigRootDir: import.meta.dirname,
-      },
-      // other options...
-    },
-  },
-])
+```bash
+npm install
+npm run dev      # http://localhost:5173 — precisa do backend em VITE_API_URL
+npm run build    # tsc + build em dist/ (commitar dist: o Flask serve esse diretório)
+npm run lint
 ```
 
-You can also install [eslint-plugin-react-x](https://github.com/Rel1cx/eslint-react/tree/main/packages/plugins/eslint-plugin-react-x) and [eslint-plugin-react-dom](https://github.com/Rel1cx/eslint-react/tree/main/packages/plugins/eslint-plugin-react-dom) for React-specific lint rules:
+## Estrutura
 
-```js
-// eslint.config.js
-import reactX from 'eslint-plugin-react-x'
-import reactDom from 'eslint-plugin-react-dom'
+- `src/pages/` — `dashboard` (Painel), `transactions`, `reports`.
+- `src/components/` — shell (`app-shell`, `app-content`), modais, peças compartilhadas (`stat-card`, `money`, `transaction-item`, `page-header`, `empty-state`, `responsive-modal`, `brand-logo`).
+- `src/components/ui/` — componentes shadcn (editáveis).
+- `src/lib/` — `api`, `types`, `utils` (datas, moeda), `nav`, `toast`, `use-media-query`.
+- Rotas por hash: `#/painel`, `#/transacoes`, `#/relatorios`.
 
-export default tseslint.config([
-  globalIgnores(['dist']),
-  {
-    files: ['**/*.{ts,tsx}'],
-    extends: [
-      // Other configs...
-      // Enable lint rules for React
-      reactX.configs['recommended-typescript'],
-      // Enable lint rules for React DOM
-      reactDom.configs.recommended,
-    ],
-    languageOptions: {
-      parserOptions: {
-        project: ['./tsconfig.node.json', './tsconfig.app.json'],
-        tsconfigRootDir: import.meta.dirname,
-      },
-      // other options...
-    },
-  },
-])
-```
+## Convenções
+
+- **Cores só por token** (`src/index.css`): `primary` (vermelho da marca), `income`/`expense` (+ `-muted`), `warning`, `chart-1..6`. Nada de hex cru ou `text-green-*`/`text-red-*` em componentes. `--brand` (#ED2224) é exclusivo do logo.
+- **Tema claro/escuro/sistema** via `ThemeProvider` (classe `.dark` no `<html>`, chave `theme` no localStorage). Todo token tem par claro/escuro — testar os dois.
+- **Valores**: sempre `<Money>` (sinal tipográfico `−`, `tabular-nums`, cor por tipo). **Datas** de transação em `dd/MM/yyyy` via `formatDateShort`.
+- **Logo**: `<BrandLogo variant="mark|horizontal">` troca sozinho a versão escura (pneu cinza). Assets em `public/logo-*.svg`; favicons em `public/favicon/`.
+- **Mobile primeiro**: alvos de toque ≥ 44px, modais viram bottom sheet (`ResponsiveModal`), barra inferior + FAB abaixo de `lg`.
+- **Feedback**: sucesso/erro de carga por toast (`sonner`, `lib/toast.ts`); erros de formulário inline. `prefers-reduced-motion` zera animações (regra global no `index.css`).

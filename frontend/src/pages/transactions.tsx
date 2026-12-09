@@ -48,6 +48,7 @@ import TransactionActions from '@/components/transaction-actions';
 import AddOrEditTransactionModal from '@/components/add-or-edit-transaction-modal';
 import DeleteConfirmationModal from '@/components/confirm-delete-transaction-modal';
 import { useRefreshContext } from '@/context/PageRefreshContext';
+import { loadError } from '@/lib/toast';
 
 const PER_PAGE = 20;
 
@@ -117,7 +118,7 @@ export default function Transactions() {
   const [isEditModalOpen, setIsEditModalOpen] = useState(false);
   const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false);
   const [selectedTransaction, setSelectedTransaction] = useState<Transaction | null>(null);
-  const { refreshKey } = useRefreshContext();
+  const { refreshKey, triggerRefresh } = useRefreshContext();
 
   // Debounce da busca: 1 requisição depois de 300ms sem digitar.
   useEffect(() => {
@@ -132,8 +133,8 @@ export default function Transactions() {
     api
       .get('/api/categories')
       .then((response) => setCategories(response.data))
-      .catch((error) => console.error('Erro ao buscar categorias:', error));
-  }, []);
+      .catch((error) => loadError('as categorias', error, triggerRefresh));
+  }, [refreshKey, triggerRefresh]);
 
   useEffect(() => {
     let ignore = false; // descarta respostas de filtros antigos (corrida entre requisições)
@@ -153,7 +154,7 @@ export default function Transactions() {
         setTransactions(response.data.transactions);
         setPagination(response.data.pagination);
       })
-      .catch((error) => console.error('Erro ao buscar transações:', error))
+      .catch((error) => !ignore && loadError('as transações', error, triggerRefresh))
       .finally(() => {
         if (ignore) return;
         setLoading(false);
@@ -162,7 +163,7 @@ export default function Transactions() {
     return () => {
       ignore = true;
     };
-  }, [search, typeFilter, categoryFilter, page, refreshKey]);
+  }, [search, typeFilter, categoryFilter, page, refreshKey, triggerRefresh]);
 
   const visibleCategories = useMemo(
     () => (typeFilter ? categories.filter((c) => c.type === typeFilter) : categories),
