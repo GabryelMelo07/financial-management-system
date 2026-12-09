@@ -1,4 +1,4 @@
-﻿import api from '@/lib/api';
+import api from '@/lib/api';
 import { cn, formatCurrencyBRL, monthNames, parseDate } from '@/lib/utils';
 import { useEffect, useMemo, useState } from 'react';
 import type { ChartsData, TransactionsSummary } from '@/lib/types';

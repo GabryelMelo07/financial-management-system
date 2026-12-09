@@ -1,4 +1,4 @@
-﻿import api from '@/lib/api';
+import api from '@/lib/api';
 import { isAxiosError } from 'axios';
 import { toast } from 'sonner';
 import { loadError } from '@/lib/toast';

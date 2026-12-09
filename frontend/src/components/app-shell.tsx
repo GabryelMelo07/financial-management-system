@@ -1,4 +1,4 @@
-﻿import type { Page } from '@/lib/types';
+import type { Page } from '@/lib/types';
 import { cn } from '@/lib/utils';
 import { useTheme } from '@/context/ThemeProvider';
 import { Button } from '@/components/ui/button';

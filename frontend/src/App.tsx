@@ -1,4 +1,4 @@
-﻿import { ThemeProvider } from '@/context/ThemeProvider';
+import { ThemeProvider } from '@/context/ThemeProvider';
 import AppContent from './components/app-content';
 import { Toaster } from '@/components/ui/sonner';
 import { RefreshProvider } from './context/PageRefreshContext';

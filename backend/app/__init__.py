@@ -1,6 +1,7 @@
 import os
 from flask import Flask, jsonify, request, send_from_directory
 from flask_cors import CORS
+from flask_compress import Compress
 from app.config import Config
 from app.extensions import db, migrate, api
 
@@ -13,6 +14,7 @@ def create_app():
     api.init_app(app)
 
     CORS(app)
+    Compress(app)  # gzip/brotli no JS/CSS do build e nas respostas JSON
 
     from app.routes.category import ns as category_ns
     from app.routes.transaction import ns as transaction_ns

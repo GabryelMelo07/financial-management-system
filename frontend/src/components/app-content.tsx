@@ -1,4 +1,4 @@
-﻿import { lazy, Suspense, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 
 import Dashboard from '@/pages/dashboard';
 import Transactions from '@/pages/transactions';

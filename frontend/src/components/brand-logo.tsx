@@ -1,4 +1,4 @@
-﻿import { cn } from '@/lib/utils';
+import { cn } from '@/lib/utils';
 
 // Dimensões = viewBox dos SVGs originais (evita layout shift).
 const variants = {

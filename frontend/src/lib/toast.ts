@@ -1,4 +1,4 @@
-﻿import { toast } from 'sonner';
+import { toast } from 'sonner';
 
 /** Falha ao carregar dados: loga e mostra um único toast (id fixo, sem empilhar) com "Tentar novamente". */
 export function loadError(what: string, error: unknown, retry?: () => void) {

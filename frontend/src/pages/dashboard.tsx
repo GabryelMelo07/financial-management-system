@@ -1,4 +1,4 @@
-﻿import api from '@/lib/api';
+import api from '@/lib/api';
 import { useEffect, useState, useCallback, type ReactNode } from 'react';
 import type { Transaction, TransactionsSummary, TransactionType } from '@/lib/types';
 import AddOrEditTransactionModal from '@/components/add-or-edit-transaction-modal';
