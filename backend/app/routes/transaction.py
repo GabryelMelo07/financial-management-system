@@ -1,13 +1,48 @@
 from flask import request
-from flask_restx import Resource, Namespace, abort
+from flask_restx import Resource, Namespace, abort, marshal
 from app.models.transaction import Transaction, TransactionType
 from app.models.category import Category
 from app.schemas import transaction_model, transaction_list_model
 from app.extensions import db
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from sqlalchemy import func, or_
 
 ns = Namespace('transactions', description='Transactions operations')
+
+
+def month_bounds(year, month):
+    """Primeiro e último dia do mês."""
+    start = date(year, month, 1)
+    next_month = date(year + 1, 1, 1) if month == 12 else date(year, month + 1, 1)
+    return start, next_month - timedelta(days=1)
+
+
+def selected_month():
+    """Mês do query param `month` (YYYY-MM); padrão = mês atual."""
+    value = request.args.get('month')
+    if not value:
+        today = datetime.now().date()
+        return today.year, today.month
+    try:
+        parsed = datetime.strptime(value, '%Y-%m')
+    except ValueError:
+        abort(400, message="Mês inválido. Use o formato YYYY-MM.")
+    return parsed.year, parsed.month
+
+
+@ns.route('/months')
+class AvailableMonths(Resource):
+    def get(self):
+        """Primeiro e último mês com transações (YYYY-MM), para limitar a navegação entre relatórios"""
+        first, last = db.session.query(
+            func.min(Transaction.transaction_date),
+            func.max(Transaction.transaction_date)
+        ).one()
+        return {
+            'first': first.strftime('%Y-%m') if first else None,
+            'last': last.strftime('%Y-%m') if last else None,
+        }
+
 
 @ns.route('/recent')
 class RecentTransactions(Resource):
@@ -58,37 +93,86 @@ class MonthlySummary(Resource):
                 'profit_margin_percent': profit_margin
             }
         elif summary_type == 'monthly':
-            start_date = datetime(now.year, now.month, 1).date()
-            if now.month == 12:
-                next_month = datetime(now.year + 1, 1, 1).date()
-            else:
-                next_month = datetime(now.year, now.month + 1, 1).date()
-            end_date = next_month - timedelta(days=1)
-
-            if now.month == 1:
-                prev_month = 12
-                prev_year = now.year - 1
-            else:
-                prev_month = now.month - 1
-                prev_year = now.year
-            prev_start_date = datetime(prev_year, prev_month, 1).date()
-            if prev_month == 12:
-                next_of_prev = datetime(prev_year + 1, 1, 1).date()
-            else:
-                next_of_prev = datetime(prev_year, prev_month + 1, 1).date()
-            prev_end_date = next_of_prev - timedelta(days=1)
+            year, month = selected_month()
+            start_date, end_date = month_bounds(year, month)
+            prev_start_date, prev_end_date = month_bounds(
+                year - 1 if month == 1 else year, 12 if month == 1 else month - 1
+            )
 
             income = get_sum('income', start_date, end_date)
             expense = get_sum('expense', start_date, end_date)
             net_profit = income - expense
             profit_margin = round((net_profit / income) * 100, 2) if income else 0.0
 
+            # Mês em andamento: as comparações usam o mesmo intervalo de dias (1..hoje) nos meses de referência,
+            # senão um mês pela metade é comparado com um mês inteiro. Dia limitado ao tamanho do mês (31/03 -> 28/02).
+            today = datetime.now().date()
+            until_day = today.day if start_date <= today <= end_date else None
+
+            def same_days(start, end):
+                if until_day is None:
+                    return start, end
+                return start, start.replace(day=min(until_day, end.day))
+
+            # Totais do mês anterior inteiro (meta da projeção: "faltam X para igualar").
+            prev_full_income = get_sum('income', prev_start_date, prev_end_date)
+            prev_full_expense = get_sum('expense', prev_start_date, prev_end_date)
+
+            prev_start_date, prev_end_date = same_days(prev_start_date, prev_end_date)
             prev_income = get_sum('income', prev_start_date, prev_end_date)
             prev_expense = get_sum('expense', prev_start_date, prev_end_date)
             prev_net_profit = prev_income - prev_expense
             prev_profit_margin = round((prev_net_profit / prev_income) * 100, 2) if prev_income else 0.0
 
+            def count_income(start, end):
+                return db.session.query(func.count(Transaction.id)).filter(
+                    Transaction.transaction_type == 'income',
+                    Transaction.transaction_date >= start,
+                    Transaction.transaction_date <= end
+                ).scalar() or 0
+
+            # Atendimentos = lançamentos de receita; ticket médio = receita / atendimentos.
+            income_count = count_income(start_date, end_date)
+            prev_income_count = count_income(prev_start_date, prev_end_date)
+            average_ticket = income / income_count if income_count else 0.0
+            prev_average_ticket = prev_income / prev_income_count if prev_income_count else 0.0
+
+            # Mesmo mês do ano anterior (sazonalidade). 29/02 não é problema: month_bounds usa o mês inteiro.
+            ly_start_date, ly_end_date = same_days(*month_bounds(year - 1, month))
+            ly_income = get_sum('income', ly_start_date, ly_end_date)
+            ly_expense = get_sum('expense', ly_start_date, ly_end_date)
+            ly_net_profit = ly_income - ly_expense
+
+            top_expenses = Transaction.query.filter(
+                Transaction.transaction_type == 'expense',
+                Transaction.transaction_date >= start_date,
+                Transaction.transaction_date <= end_date
+            ).order_by(Transaction.amount.desc(), Transaction.id.desc()).limit(5).all()
+
             return {
+                # Dia até onde as comparações foram feitas (null = meses inteiros).
+                'comparison_until_day': until_day,
+                'income_count': income_count,
+                'average_ticket': round(average_ticket, 2),
+                'previous_month': {
+                    'start_date': str(prev_start_date),
+                    'total_income': round(prev_full_income, 2),
+                    'total_expense': -round(prev_full_expense, 2),
+                    'net_profit': round(prev_full_income - prev_full_expense, 2),
+                },
+                'last_year': {
+                    'start_date': str(ly_start_date),
+                    'end_date': str(ly_end_date),
+                    'total_income': round(ly_income, 2),
+                    'total_expense': -round(ly_expense, 2),
+                    'net_profit': round(ly_net_profit, 2),
+                    'differences': {
+                        'income_percent_change': calc_diff(income, ly_income),
+                        'expense_percent_change': calc_diff(expense, ly_expense),
+                        'net_profit_percent_change': calc_diff(net_profit, ly_net_profit),
+                    },
+                },
+                'top_expenses': marshal(top_expenses, transaction_model),
                 'type': summary_type,
                 'start_date': str(start_date),
                 'end_date': str(end_date),
@@ -101,6 +185,8 @@ class MonthlySummary(Resource):
                     'expense_percent_change': calc_diff(expense, prev_expense),
                     'net_profit_percent_change': calc_diff(net_profit, prev_net_profit),
                     'profit_margin_percent_change': calc_diff(profit_margin, prev_profit_margin),
+                    'income_count_percent_change': calc_diff(income_count, prev_income_count),
+                    'average_ticket_percent_change': calc_diff(average_ticket, prev_average_ticket),
                 }
             }
         else:
@@ -109,16 +195,9 @@ class MonthlySummary(Resource):
 @ns.route('/charts')
 class ChartData(Resource):
     def get(self):
-        """Get chart data for monthly and annual financial summary"""
-        now = datetime.now()
-        year = now.year
-        month = now.month
-
-        start_of_month = datetime(year, month, 1)
-        if month == 12:
-            end_of_month = datetime(year + 1, 1, 1) - timedelta(days=1)
-        else:
-            end_of_month = datetime(year, month + 1, 1) - timedelta(days=1)
+        """Get chart data for monthly and annual financial summary (query param `month`=YYYY-MM, padrão mês atual)"""
+        year, month = selected_month()
+        start_of_month, end_of_month = month_bounds(year, month)
 
         daily_data = db.session.query(
             func.date(Transaction.transaction_date).label('date'),

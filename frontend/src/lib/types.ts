@@ -1,4 +1,4 @@
-export type Page = "dashboard" | "transactions" | "reports" | "insights";
+export type Page = "dashboard" | "transactions" | "reports";
 
 export type TransactionType = 'income' | 'expense';
 export type CategoryType = TransactionType;
@@ -22,6 +22,8 @@ export interface Differences {
   expense_percent_change: number;
   net_profit_percent_change: number;
   profit_margin_percent_change: number;
+  income_count_percent_change?: number;
+  average_ticket_percent_change?: number;
 }
 
 export interface Transaction {
@@ -44,6 +46,21 @@ export interface TransactionsSummary {
   profit_margin: number;
   profit_margin_percent: number;
   differences?: Differences;
+  // Só no resumo mensal:
+  /** Mês em andamento: comparações feitas só até este dia nos meses de referência (null = meses inteiros). */
+  comparison_until_day?: number | null;
+  income_count?: number;
+  average_ticket?: number;
+  previous_month?: PeriodTotals;
+  last_year?: PeriodTotals & { differences: Pick<Differences, 'income_percent_change' | 'expense_percent_change' | 'net_profit_percent_change'> };
+  top_expenses?: Transaction[];
+}
+
+export interface PeriodTotals {
+  start_date: string;
+  total_income: number;
+  total_expense: number;
+  net_profit: number;
 }
 
 interface MonthlyChartData {

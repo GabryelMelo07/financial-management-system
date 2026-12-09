@@ -1,36 +1,33 @@
-'use client';
-
 import api from '@/lib/api';
-import { Button } from '@/components/ui/button';
-import { useEffect, useState, useCallback } from 'react';
-import type { Transaction, TransactionsSummary } from '@/lib/types';
+import { useEffect, useState, useCallback, type ReactNode } from 'react';
+import type { Transaction, TransactionsSummary, TransactionType } from '@/lib/types';
 import AddOrEditTransactionModal from '@/components/add-or-edit-transaction-modal';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Button } from '@/components/ui/button';
+import { Skeleton } from '@/components/ui/skeleton';
 import DeleteConfirmationModal from '@/components/confirm-delete-transaction-modal';
 
 import {
-  TrendingUp,
-  TrendingDown,
+  ArrowDownRight,
+  ArrowUpRight,
   DollarSign,
-  Percent,
-  Trash2,
-  Pen,
+  Plus,
+  Receipt,
+  TrendingDown,
+  TrendingUp,
 } from 'lucide-react';
+import Money from '@/components/money';
+import StatCard from '@/components/stat-card';
+import PageHeader from '@/components/page-header';
+import EmptyState from '@/components/empty-state';
+import TransactionItem from '@/components/transaction-item';
 
-import {
-  actualDate,
-  formatCurrencyBRL,
-  formatDate,
-  translateTransactionPaymentMethod,
-  translateTransactionType,
-  cn,
-} from '@/lib/utils';
+import { actualDate } from '@/lib/utils';
 import { useRefreshContext } from '@/context/PageRefreshContext';
+import { loadError } from '@/lib/toast';
 
 export default function Dashboard() {
-  const [recentTransactions, setRecentTransactions] = useState<Transaction[]>(
-    []
-  );
+  const [recentTransactions, setRecentTransactions] = useState<Transaction[]>([]);
   const [summary, setSummary] = useState<TransactionsSummary>({
     type: '',
     start_date: '',
@@ -41,20 +38,23 @@ export default function Dashboard() {
     profit_margin: 0,
     profit_margin_percent: 0,
   });
+  // Só o primeiro carregamento mostra skeleton; atualizações (refreshKey) trocam os valores no lugar.
+  const [loading, setLoading] = useState(true);
 
   const [isEditModalOpen, setIsEditModalOpen] = useState(false);
   const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false);
   const [selectedTransaction, setSelectedTransaction] = useState<Transaction | null>(null);
-  const { refreshKey } = useRefreshContext();
+  const [newTransactionType, setNewTransactionType] = useState<TransactionType | null>(null);
+  const { refreshKey, triggerRefresh } = useRefreshContext();
 
   const fetchTransactions = useCallback(async () => {
     try {
       const response = await api.get('/api/transactions/recent');
       setRecentTransactions(response.data);
-    } catch (error: any) {
-      console.error('Erro ao buscar transações recentes:', error);
+    } catch (error) {
+      loadError('as transações recentes', error, triggerRefresh);
     }
-  }, []);
+  }, [triggerRefresh]);
 
   const fetchSummary = useCallback(async () => {
     try {
@@ -65,14 +65,13 @@ export default function Dashboard() {
       });
 
       setSummary(response.data);
-    } catch (error: any) {
-      console.error('Erro ao buscar resumo financeiro:', error);
+    } catch (error) {
+      loadError('o resumo do dia', error, triggerRefresh);
     }
-  }, []);
+  }, [triggerRefresh]);
 
   useEffect(() => {
-    fetchTransactions();
-    fetchSummary();
+    Promise.all([fetchTransactions(), fetchSummary()]).finally(() => setLoading(false));
   }, [fetchTransactions, fetchSummary, refreshKey]);
 
   const handleEditClick = (transaction: Transaction) => {
@@ -81,165 +80,133 @@ export default function Dashboard() {
   };
 
   const handleDeleteClick = (transactionId: number) => {
-    setSelectedTransaction(recentTransactions.find(t => t.id === transactionId) || null);
+    setSelectedTransaction(recentTransactions.find((t) => t.id === transactionId) || null);
     setIsDeleteModalOpen(true);
   };
 
+  const valueOrSkeleton = (node: ReactNode, size = 'h-8 w-28') =>
+    loading ? <Skeleton className={size} /> : node;
+
+  const profit = summary.net_profit;
+
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
-        <div className="flex flex-col w-full">
-          <h1 className="text-3xl font-bold">Painel Financeiro</h1>
-          <div className="flex justify-between">
-            <p className="text-muted-foreground">
-              Monitore o desempenho financeiro do seu negócio no dia de hoje
+      <PageHeader title="Painel" description={actualDate()} />
+
+      {/* Mobile: hero + 2 colunas | Desktop: hero 2×2 + receita/despesa + ações rápidas */}
+      <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4 lg:gap-6">
+        <StatCard
+          emphasis
+          className="col-span-2 lg:row-span-2 lg:justify-center"
+          label="Lucro de hoje"
+          icon={DollarSign}
+          tone={profit < 0 ? 'expense' : profit > 0 ? 'income' : 'neutral'}
+          value={valueOrSkeleton(<Money value={profit} tone="auto" />, 'h-10 w-44')}
+          footer={
+            <p className="text-sm text-muted-foreground">
+              Margem de lucro{' '}
+              {loading ? (
+                '—'
+              ) : (
+                <Money
+                  value={summary.profit_margin_percent}
+                  tone="auto"
+                  format="percent"
+                  className="font-semibold"
+                />
+              )}
             </p>
-            <p className="text-muted-foreground">{actualDate()}</p>
+          }
+        />
+        <StatCard
+          label="Receita"
+          icon={TrendingUp}
+          tone="income"
+          value={valueOrSkeleton(<Money value={summary.total_income} tone="income" />)}
+        />
+        <StatCard
+          label="Despesa"
+          icon={TrendingDown}
+          tone="expense"
+          value={valueOrSkeleton(<Money value={summary.total_expense} tone="expense" signed />)}
+        />
+
+        {/* Ações rápidas só no desktop; no mobile o FAB cumpre esse papel */}
+        <Card className="col-span-2 hidden gap-3 p-5 lg:flex">
+          <p className="text-sm font-medium text-muted-foreground">Ações rápidas</p>
+          <div className="grid grid-cols-2 gap-3">
+            <Button variant="outline" size="lg" onClick={() => setNewTransactionType('income')}>
+              <ArrowUpRight className="text-income" aria-hidden />
+              Lançar receita
+            </Button>
+            <Button variant="outline" size="lg" onClick={() => setNewTransactionType('expense')}>
+              <ArrowDownRight className="text-expense" aria-hidden />
+              Lançar despesa
+            </Button>
           </div>
-        </div>
-      </div>
-
-      {/* Métricas principais */}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
-        <Card>
-          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-md font-medium">
-              Receita Total de Hoje
-            </CardTitle>
-            <TrendingUp className="h-5 w-5 text-muted-foreground" />
-          </CardHeader>
-          <CardContent>
-            <div
-              className={cn(
-                'text-2xl font-bold',
-                summary.total_income >= 0 ? 'text-green-600' : 'text-red-600'
-              )}
-            >
-              {formatCurrencyBRL(summary.total_income)}
-            </div>
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-md font-medium">
-              Despesas Totais de Hoje
-            </CardTitle>
-            <TrendingDown className="h-5 w-5 text-muted-foreground" />
-          </CardHeader>
-          <CardContent>
-            <div
-              className={cn(
-                'text-2xl font-bold',
-                summary.total_expense >= 0 ? 'text-green-600' : 'text-red-600'
-              )}
-            >
-              {formatCurrencyBRL(summary.total_expense)}
-            </div>
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-md font-medium">Lucro Líquido</CardTitle>
-            <DollarSign className="h-5 w-5 text-muted-foreground" />
-          </CardHeader>
-          <CardContent>
-            <div
-              className={cn(
-                'text-2xl font-bold',
-                summary.net_profit >= 0 ? 'text-green-600' : 'text-red-600'
-              )}
-            >
-              {formatCurrencyBRL(summary.net_profit)}
-            </div>
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-md font-medium">
-              Margem de Lucro
-            </CardTitle>
-            <Percent className="h-5 w-5 text-muted-foreground" />
-          </CardHeader>
-          <CardContent>
-            <div
-              className={cn(
-                'text-2xl font-bold',
-                summary.profit_margin_percent >= 0
-                  ? 'text-green-600'
-                  : 'text-red-600'
-              )}
-            >
-              {summary.profit_margin_percent}%
-            </div>
-          </CardContent>
         </Card>
       </div>
 
-      <Card className="lg:col-span-2">
+      <Card className="gap-2">
         <CardHeader className="flex flex-row items-center justify-between">
-          <CardTitle>Transações Recentes</CardTitle>
+          <CardTitle className="text-base">Transações recentes</CardTitle>
+          <a
+            href="#/transacoes"
+            className="-my-3 inline-flex h-11 items-center rounded-md px-3 text-sm font-medium text-muted-foreground outline-none hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50"
+          >
+            Ver todas
+          </a>
         </CardHeader>
         <CardContent>
-          <div className="space-y-4">
-            {recentTransactions.length > 0 ? (
-              recentTransactions.map((transaction) => {
-                const isIncome = transaction.transaction_type === 'income';
-                const typeClasses = cn(
-                  'px-2 py-1 rounded text-sm font-medium',
-                  isIncome
-                    ? 'bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200'
-                    : 'bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200'
-                );
-                const amountSign = isIncome ? '+' : '-';
-                const amountColor = isIncome ? 'text-green-600' : 'text-red-600';
-
-                return (
-                  <div
-                    key={transaction.id}
-                    className="flex items-center justify-between p-3 rounded-lg border"
-                  >
-                    <div className="flex items-center space-x-3">
-                      <div className={typeClasses}>
-                        {translateTransactionType(transaction.transaction_type)}
-                      </div>
-                      <div>
-                        <p className="font-medium">{transaction.description || 'Sem descrição'}</p>
-                        <p className="text-sm text-muted-foreground">
-                          {translateTransactionPaymentMethod(
-                            transaction.payment_method
-                          )}
-                        </p>
-                        <p className="text-sm text-muted-foreground">
-                          {formatDate(transaction.transaction_date)}
-                        </p>
-                      </div>
-                    </div>
-                    <div className="flex items-center space-x-2">
-                      <span className={cn('font-bold', amountColor)}>
-                        {amountSign}
-                        {formatCurrencyBRL(transaction.amount)}
-                      </span>
-                      <Button variant="ghost" size="icon" className="h-8 w-9 cursor-pointer" onClick={() => handleEditClick(transaction)}>
-                        <Pen className="h-5 w-5" />
-                      </Button>
-                      <Button variant="ghost" size="icon" className="h-8 w-9 cursor-pointer" onClick={() => handleDeleteClick(transaction.id)}>
-                        <Trash2 className="h-5 w-5" />
-                      </Button>
-                    </div>
+          {loading ? (
+            <div className="divide-y" aria-busy="true" aria-label="Carregando transações">
+              {[0, 1, 2].map((i) => (
+                <div key={i} className="flex items-center gap-3 py-3">
+                  <Skeleton className="size-10 rounded-full" />
+                  <div className="flex-1 space-y-2">
+                    <Skeleton className="h-4 w-1/2" />
+                    <Skeleton className="h-3 w-2/3" />
                   </div>
-                );
-              })
-            ) : (
-              <div className="text-center text-muted-foreground py-4">
-                Nenhuma transação recente encontrada.
-              </div>
-            )}
-          </div>
+                  <Skeleton className="h-5 w-20" />
+                </div>
+              ))}
+            </div>
+          ) : recentTransactions.length > 0 ? (
+            <div className="divide-y">
+              {recentTransactions.map((transaction) => (
+                <TransactionItem
+                  key={transaction.id}
+                  transaction={transaction}
+                  onEdit={() => handleEditClick(transaction)}
+                  onDelete={() => handleDeleteClick(transaction.id)}
+                />
+              ))}
+            </div>
+          ) : (
+            <EmptyState
+              icon={Receipt}
+              title="Nenhuma transação ainda"
+              description="As últimas transações lançadas aparecem aqui."
+              action={
+                <Button onClick={() => setNewTransactionType('income')}>
+                  <Plus aria-hidden />
+                  Lançar primeira transação
+                </Button>
+              }
+            />
+          )}
         </CardContent>
       </Card>
+
+      {/* Nova transação com tipo pré-selecionado (montado sob demanda para aplicar defaultType) */}
+      {newTransactionType && (
+        <AddOrEditTransactionModal
+          open
+          onOpenChange={(open) => !open && setNewTransactionType(null)}
+          transaction={null}
+          defaultType={newTransactionType}
+        />
+      )}
 
       {/* Edit Transaction Modal */}
       {isEditModalOpen && (
@@ -255,7 +222,7 @@ export default function Dashboard() {
         <DeleteConfirmationModal
           open={isDeleteModalOpen}
           onOpenChange={setIsDeleteModalOpen}
-          transactionId={selectedTransaction ? selectedTransaction.id : null}
+          transaction={selectedTransaction}
         />
       )}
     </div>
