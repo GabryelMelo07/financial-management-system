@@ -1,0 +1,59 @@
+name: Deploy PythonAnywhere
+
+on:
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      PA_HOST: ${{ vars.PA_HOST || 'www.pythonanywhere.com' }}
+      PA_USER: ${{ vars.PA_USER }}
+      PA_DOMAIN: ${{ vars.PA_DOMAIN }}
+      PA_TOKEN: ${{ secrets.PA_API_TOKEN }}
+    steps:
+      - name: Find running Bash console
+        run: |
+          api="https://$PA_HOST/api/v0/user/$PA_USER"
+          id=$(curl -sf -H "Authorization: Token $PA_TOKEN" "$api/consoles/" \
+            | jq -r '[.[] | select(.executable == "bash")][0].id // empty')
+          if [ -z "$id" ]; then
+            echo "::error::Nenhum console Bash aberto. Abra um em pythonanywhere.com > Consoles > Bash e rode o deploy de novo."
+            exit 1
+          fi
+          echo "API=$api" >> "$GITHUB_ENV"
+          echo "CONSOLE=$id" >> "$GITHUB_ENV"
+
+      - name: Pull code and install dependencies
+        run: |
+          # Marker is built by arithmetic so the echoed command never matches it.
+          tag="${GITHUB_RUN_ID}x"
+          cmd="cd ~/financial-management-system && git fetch origin master && git reset --hard origin/master && ~/.virtualenvs/flaskenv/bin/pip install -q -r backend/requirements.txt && echo DEPLOY_OK_${tag}\$((1+1)) || echo DEPLOY_FAIL_${tag}\$((1+1))"
+          body=$(jq -n --arg input "$cmd"$'\n' '{input: $input}')
+          if ! curl -sf -X POST -H "Authorization: Token $PA_TOKEN" -H "Content-Type: application/json" \
+              -d "$body" "$API/consoles/$CONSOLE/send_input/" > /dev/null; then
+            echo "::error::Console $CONSOLE não aceitou o comando (provavelmente não iniciado). Abra-o no navegador e rode o deploy de novo."
+            exit 1
+          fi
+
+          for _ in $(seq 60); do
+            sleep 5
+            out=$(curl -sf -H "Authorization: Token $PA_TOKEN" "$API/consoles/$CONSOLE/get_latest_output/" | jq -r '.output')
+            if grep -q "DEPLOY_OK_${tag}2" <<< "$out"; then echo "Pull + pip OK"; exit 0; fi
+            if grep -q "DEPLOY_FAIL_${tag}2" <<< "$out"; then echo "$out" | tail -40; echo "::error::Falha no git/pip"; exit 1; fi
+          done
+          echo "$out" | tail -40
+          echo "::error::Timeout esperando o console"
+          exit 1
+
+      - name: Reload web app
+        run: |
+          curl -sf -X POST -H "Authorization: Token $PA_TOKEN" "$API/webapps/$PA_DOMAIN/reload/"
+          echo

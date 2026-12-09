@@ -10,3 +10,4 @@ class Config:
         f"/{os.getenv('DB_DATABASE')}"
     )
     SQLALCHEMY_TRACK_MODIFICATIONS = False
+    SQLALCHEMY_ENGINE_OPTIONS = {"pool_recycle": 280, "pool_pre_ping": True}
