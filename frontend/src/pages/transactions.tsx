@@ -1,21 +1,11 @@
-'use client';
-
-import api from '@/lib/api';
+﻿import api from '@/lib/api';
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
-import { useEffect, useState, useCallback } from 'react';
-import { Trash2, ArrowUpDown, Pen, Filter, XCircle } from 'lucide-react';
-import type { Category, Pagination, Transaction } from '@/lib/types';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-
-import {
-  flexRender,
-  getCoreRowModel,
-  useReactTable,
-  type ColumnDef,
-  type ColumnFiltersState,
-  type SortingState,
-} from '@tanstack/react-table';
+import { Skeleton } from '@/components/ui/skeleton';
+import { useEffect, useMemo, useState } from 'react';
+import { ChevronLeft, ChevronRight, Receipt, Search, SearchX, SlidersHorizontal, X } from 'lucide-react';
+import type { Category, Pagination, Transaction, TransactionType } from '@/lib/types';
+import { Card } from '@/components/ui/card';
 
 import {
   Table,
@@ -35,81 +25,178 @@ import {
 } from '@/components/ui/select';
 
 import {
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetFooter,
+  SheetHeader,
+  SheetTitle,
+} from '@/components/ui/sheet';
+
+import {
   cn,
-  translateTransactionType,
   formatDate,
-  formatCurrencyBRL,
+  formatDateShort,
+  formatDayLabel,
+  translateTransactionPaymentMethod,
 } from '@/lib/utils';
+import Money from '@/components/money';
+import PageHeader from '@/components/page-header';
+import EmptyState from '@/components/empty-state';
+import TransactionItem from '@/components/transaction-item';
+import TransactionActions from '@/components/transaction-actions';
 import AddOrEditTransactionModal from '@/components/add-or-edit-transaction-modal';
 import DeleteConfirmationModal from '@/components/confirm-delete-transaction-modal';
 import { useRefreshContext } from '@/context/PageRefreshContext';
 
+const PER_PAGE = 20;
+
+type TypeFilter = '' | TransactionType;
+
+const typeOptions: { value: TypeFilter; label: string }[] = [
+  { value: '', label: 'Todos' },
+  { value: 'income', label: 'Receitas' },
+  { value: 'expense', label: 'Despesas' },
+];
+
+/** Segmented control Todos / Receitas / Despesas. */
+function TypeToggle({
+  value,
+  onChange,
+  className,
+}: {
+  value: TypeFilter;
+  onChange: (value: TypeFilter) => void;
+  className?: string;
+}) {
+  return (
+    <div
+      role="radiogroup"
+      aria-label="Tipo"
+      className={cn('grid grid-cols-3 gap-1 rounded-lg bg-muted p-1', className)}
+    >
+      {typeOptions.map((option) => {
+        const active = value === option.value;
+        return (
+          <button
+            key={option.label}
+            type="button"
+            role="radio"
+            aria-checked={active}
+            onClick={() => onChange(option.value)}
+            className={cn(
+              'h-9 cursor-pointer rounded-md px-3 text-sm font-medium whitespace-nowrap transition-colors outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50',
+              active ? 'bg-card text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'
+            )}
+          >
+            {option.label}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
 export default function Transactions() {
-  const [searchTerm, setSearchTerm] = useState('');
-  const [typeFilter, setTypeFilter] = useState('');
+  const [searchInput, setSearchInput] = useState('');
+  const [search, setSearch] = useState(''); // valor "debounced" que vai para a API
+  const [typeFilter, setTypeFilter] = useState<TypeFilter>('');
   const [categoryFilter, setCategoryFilter] = useState('');
+  const [page, setPage] = useState(1);
   const [categories, setCategories] = useState<Category[]>([]);
-  const [sorting, setSorting] = useState<SortingState>([]);
-  const [columnFilters, setColumnFilters] = useState<ColumnFiltersState>([]);
   const [transactions, setTransactions] = useState<Transaction[]>([]);
-  const [isEditModalOpen, setIsEditModalOpen] = useState(false);
-  const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false);
-  const [selectedTransaction, setSelectedTransaction] =
-    useState<Transaction | null>(null);
   const [pagination, setPagination] = useState<Pagination>({
     total_pages: 1,
     current_page: 1,
-    per_page: 20,
+    per_page: PER_PAGE,
     total_items: 0,
   });
+  const [loading, setLoading] = useState(true);
+  const [hasLoaded, setHasLoaded] = useState(false);
+  const [isFilterSheetOpen, setIsFilterSheetOpen] = useState(false);
+  const [isEditModalOpen, setIsEditModalOpen] = useState(false);
+  const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false);
+  const [selectedTransaction, setSelectedTransaction] = useState<Transaction | null>(null);
   const { refreshKey } = useRefreshContext();
 
-  const fetchTransactions = useCallback(async () => {
-    try {
-      const response = await api.get('/api/transactions', {
-        params: {
-          search: searchTerm || undefined,
-          type: typeFilter || undefined,
-          category_id: categoryFilter || undefined,
-          page: pagination.current_page,
-          per_page: pagination.per_page,
-        },
-      });
-      setTransactions(response.data.transactions);
-      setPagination(response.data.pagination);
-    } catch (error: any) {
-      console.error('Erro ao buscar transações:', error);
-    }
-  }, [
-    searchTerm,
-    typeFilter,
-    categoryFilter,
-    pagination.current_page,
-    pagination.per_page,
-  ]);
+  // Debounce da busca: 1 requisição depois de 300ms sem digitar.
+  useEffect(() => {
+    const id = setTimeout(() => {
+      setSearch(searchInput.trim());
+      setPage(1);
+    }, 300);
+    return () => clearTimeout(id);
+  }, [searchInput]);
 
-  const fetchCategories = useCallback(async () => {
-    try {
-      const response = await api.get('/api/categories');
-      setCategories(response.data);
-    } catch (error: any) {
-      console.error('Erro ao buscar categorias:', error);
-    }
+  useEffect(() => {
+    api
+      .get('/api/categories')
+      .then((response) => setCategories(response.data))
+      .catch((error) => console.error('Erro ao buscar categorias:', error));
   }, []);
 
   useEffect(() => {
-    fetchCategories();
-  }, [fetchCategories]);
+    let ignore = false; // descarta respostas de filtros antigos (corrida entre requisições)
+    setLoading(true);
+    api
+      .get('/api/transactions', {
+        params: {
+          search: search || undefined,
+          type: typeFilter || undefined,
+          category_id: categoryFilter || undefined,
+          page,
+          per_page: PER_PAGE,
+        },
+      })
+      .then((response) => {
+        if (ignore) return;
+        setTransactions(response.data.transactions);
+        setPagination(response.data.pagination);
+      })
+      .catch((error) => console.error('Erro ao buscar transações:', error))
+      .finally(() => {
+        if (ignore) return;
+        setLoading(false);
+        setHasLoaded(true);
+      });
+    return () => {
+      ignore = true;
+    };
+  }, [search, typeFilter, categoryFilter, page, refreshKey]);
 
-  useEffect(() => {
-    fetchTransactions();
-  }, [fetchTransactions, refreshKey]);
+  const visibleCategories = useMemo(
+    () => (typeFilter ? categories.filter((c) => c.type === typeFilter) : categories),
+    [categories, typeFilter]
+  );
+
+  const changeType = (value: TypeFilter) => {
+    setTypeFilter(value);
+    // Categoria de outro tipo não combina com o novo filtro.
+    if (value && categoryFilter && !categories.some((c) => String(c.id) === categoryFilter && c.type === value)) {
+      setCategoryFilter('');
+    }
+    setPage(1);
+  };
+
+  const changeCategory = (value: string) => {
+    setCategoryFilter(value === 'all' ? '' : value);
+    setPage(1);
+  };
+
+  const activeFilterCount = (typeFilter ? 1 : 0) + (categoryFilter ? 1 : 0);
+  const hasAnyFilter = activeFilterCount > 0 || search !== '';
 
   const clearFilters = () => {
-    setSearchTerm('');
+    setSearchInput('');
+    setSearch('');
     setTypeFilter('');
     setCategoryFilter('');
-    setPagination((prev) => ({ ...prev, current_page: 1 }));
+    setPage(1);
+  };
+
+  const goToPage = (next: number) => {
+    setPage(next);
+    window.scrollTo({ top: 0 });
   };
 
   const handleEditClick = (transaction: Transaction) => {
@@ -117,345 +204,278 @@ export default function Transactions() {
     setIsEditModalOpen(true);
   };
 
-  const handleDeleteClick = (transactionId: number) => {
-    setSelectedTransaction(
-      transactions.find((t) => t.id === transactionId) || null
-    );
+  const handleDeleteClick = (transaction: Transaction) => {
+    setSelectedTransaction(transaction);
     setIsDeleteModalOpen(true);
   };
 
-  const columns: ColumnDef<Transaction>[] = [
-    {
-      accessorKey: 'transaction_type',
-      header: ({ column }) => {
-        return (
-          <Button
-            variant="ghost"
-            onClick={() => column.toggleSorting(column.getIsSorted() === 'asc')}
-            className="p-0"
-          >
-            Tipo
-            <ArrowUpDown className="ml-1 h-3 w-3" />{' '}
-          </Button>
-        );
-      },
-      cell: ({ row }) => {
-        const type = row.getValue('transaction_type') as 'income' | 'expense';
-        const typeClasses = cn(
-          'px-2 py-1 rounded text-md font-medium w-fit whitespace-nowrap',
-          type === 'income'
-            ? 'bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200'
-            : 'bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200'
-        );
-        return (
-          <div className={typeClasses}>{translateTransactionType(type)}</div>
-        );
-      },
-    },
-    {
-      accessorKey: 'description',
-      header: 'Descrição',
-      cell: ({ row }) => (
-        <div className="font-medium text-left">
-          {row.getValue('description') || 'Sem descrição'}
-        </div>
-      ),
-    },
-    {
-      accessorKey: 'transaction_date',
-      header: ({ column }) => {
-        return (
-          <Button
-            variant="ghost"
-            onClick={() => column.toggleSorting(column.getIsSorted() === 'asc')}
-          >
-            Data
-            <ArrowUpDown className="ml-2 h-4 w-4" />
-          </Button>
-        );
-      },
-      cell: ({ row }) => (
-        <div>{formatDate(row.getValue('transaction_date'))}</div>
-      ),
-    },
-    {
-      accessorKey: 'category.name',
-      header: 'Categoria',
-      cell: ({ row }) => {
-        const category = row.original.category;
-        return <div>{category ? category.name : 'N/A'}</div>;
-      },
-    },
-    {
-      accessorKey: 'amount',
-      header: ({ column }) => {
-        return (
-          <div className="text-right">
-            <Button
-              variant="ghost"
-              onClick={() =>
-                column.toggleSorting(column.getIsSorted() === 'asc')
-              }
-            >
-              Valor
-              <ArrowUpDown className="ml-2 h-4 w-4" />
-            </Button>
-          </div>
-        );
-      },
-      cell: ({ row }) => {
-        const amount = parseFloat(row.getValue('amount'));
-        const type = row.original.transaction_type;
-        const amountColor =
-          type === 'income' ? 'text-green-600' : 'text-red-600';
-        const amountSign = type === 'income' ? '+' : '-';
+  // Lista mobile agrupada por dia (a API já ordena da mais recente para a mais antiga).
+  const groups = useMemo(() => {
+    const byDay = new Map<string, Transaction[]>();
+    for (const t of transactions) {
+      const day = t.transaction_date.slice(0, 10);
+      byDay.set(day, [...(byDay.get(day) ?? []), t]);
+    }
+    return [...byDay.entries()];
+  }, [transactions]);
 
-        return (
-          <div className={cn('text-right font-bold', amountColor)}>
-            {amountSign}
-            {formatCurrencyBRL(amount)}
-          </div>
-        );
-      },
-    },
-    {
-      id: 'actions',
-      cell: ({ row }) => (
-        <div className="flex space-x-1 justify-end">
-          <Button variant="ghost" size="icon" className="h-8 w-9 cursor-pointer" onClick={() => handleEditClick(row.original)}>
-            <Pen className="h-5 w-5" />
-          </Button>
-          <Button variant="ghost" size="icon" className="h-8 w-9 cursor-pointer" onClick={() => handleDeleteClick(row.original.id)}>
-            <Trash2 className="h-5 w-5" />
-          </Button>
-        </div>
-      ),
-    },
-  ];
+  const categorySelect = (id: string, triggerClassName?: string) => (
+    <Select value={categoryFilter || 'all'} onValueChange={changeCategory}>
+      <SelectTrigger id={id} aria-label="Categoria" className={triggerClassName}>
+        <SelectValue placeholder="Todas as categorias" />
+      </SelectTrigger>
+      <SelectContent>
+        <SelectItem value="all">Todas as categorias</SelectItem>
+        {visibleCategories.map((category) => (
+          <SelectItem key={category.id} value={String(category.id)}>
+            {category.name}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
+  );
 
-  const table = useReactTable({
-    data: transactions,
-    columns,
-    onSortingChange: setSorting,
-    onColumnFiltersChange: setColumnFilters,
-    getCoreRowModel: getCoreRowModel(),
-    state: {
-      sorting,
-      columnFilters,
-    },
-    manualPagination: true,
-    manualFiltering: true,
-    pageCount: pagination.total_pages,
-  });
+  const resultLabel = `${pagination.total_items.toLocaleString('pt-BR')} ${
+    pagination.total_items === 1 ? 'transação' : 'transações'
+  }`;
 
   return (
-    <div className="space-y-6">
-      <div className="flex items-center justify-between">
-        <div className="flex flex-col w-full">
-          <h1 className="text-3xl font-bold">Transações</h1>
-          <p className="text-muted-foreground">
-            Visualize um relatório completo de todas as suas transações
-            financeiras
-          </p>
+    <div className="space-y-4 md:space-y-6">
+      <PageHeader title="Transações" description="Todas as entradas e saídas do caixa" />
+
+      {/* Barra de busca e filtros */}
+      <div className="flex flex-col gap-3 md:flex-row md:items-center">
+        <div className="flex gap-2 md:flex-1">
+          <div className="relative flex-1">
+            <Search
+              className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground"
+              aria-hidden
+            />
+            <Input
+              type="search"
+              aria-label="Buscar por descrição ou categoria"
+              placeholder="Buscar transações"
+              value={searchInput}
+              onChange={(event) => setSearchInput(event.target.value)}
+              className="bg-card pl-9"
+            />
+          </div>
+
+          {/* Mobile: filtros em bottom sheet */}
+          <Button
+            variant="outline"
+            className="relative h-11 shrink-0 bg-card md:hidden"
+            onClick={() => setIsFilterSheetOpen(true)}
+            aria-label={
+              activeFilterCount ? `Filtros (${activeFilterCount} ativos)` : 'Filtros'
+            }
+          >
+            <SlidersHorizontal aria-hidden />
+            Filtros
+            {activeFilterCount > 0 && (
+              <span className="flex size-5 items-center justify-center rounded-full bg-primary text-xs font-semibold text-primary-foreground">
+                {activeFilterCount}
+              </span>
+            )}
+          </Button>
+        </div>
+
+        {/* Desktop: filtros em linha */}
+        <div className="hidden items-center gap-2 md:flex">
+          <TypeToggle value={typeFilter} onChange={changeType} className="bg-secondary" />
+          {categorySelect('category-filter', 'w-52 bg-card')}
+          {hasAnyFilter && (
+            <Button variant="ghost" onClick={clearFilters}>
+              <X aria-hidden />
+              Limpar
+            </Button>
+          )}
         </div>
       </div>
 
-      <Card>
-        <CardHeader className="flex flex-wrap items-center justify-between gap-2">
-          <CardTitle className="flex items-center text-lg font-bold">
-            <Filter className="h-5 w-5 mr-2" />
-            Filtros
-          </CardTitle>
-          <Button
-            variant="destructive"
-            onClick={clearFilters}
-            className="ml-auto text-destructive-foreground font-semibold hover:bg-destructive/75 hover:text-destructive-foreground/75  cursor-pointer"
-          >
-            <XCircle className="h-4 w-4" />
-            Remover Filtros
-          </Button>
-        </CardHeader>
-        <CardContent className="flex flex-wrap gap-4 justify-start items-end">
-          {' '}
-          {/* Alterado de grid para flex */}
-          {/* Search Input */}
-          <div className="flex-grow max-w-xs">
-            {' '}
-            {/* flex-grow para ocupar espaço, max-w-xs para limitar */}
-            <label htmlFor="search" className="block text-md font-medium mb-1">
-              Buscar por Descrição
-            </label>
-            <Input
-              id="search"
-              placeholder="Buscar transações..."
-              value={searchTerm}
-              onChange={(event) => setSearchTerm(event.target.value)}
-            />
-          </div>
-          {/* Type Filter */}
-          <div>
-            {' '}
-            {/* Sem flex-grow, largura definida pelo conteúdo/w-[180px] */}
-            <label
-              htmlFor="type-filter"
-              className="block text-md font-medium mb-1"
-            >
-              Filtrar por Tipo
-            </label>
-            <Select
-              value={typeFilter === '' ? 'all' : typeFilter}
-              onValueChange={(value) =>
-                setTypeFilter(value === 'all' ? '' : value)
-              }
-            >
-              <SelectTrigger id="type-filter" className="w-[180px]">
-                <SelectValue placeholder="Todos os Tipos" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">Todos os Tipos</SelectItem>
-                <SelectItem value="income">Receita</SelectItem>
-                <SelectItem value="expense">Despesa</SelectItem>
-              </SelectContent>
-            </Select>
-          </div>
-          {/* Category Filter */}
-          <div>
-            {' '}
-            {/* Sem flex-grow, largura definida pelo conteúdo/w-[180px] */}
-            <label
-              htmlFor="category-filter"
-              className="block text-md font-medium mb-1"
-            >
-              Filtrar por Categoria
-            </label>
-            <Select
-              value={categoryFilter === '' ? 'all' : categoryFilter}
-              onValueChange={(value) =>
-                setCategoryFilter(value === 'all' ? '' : value)
-              }
-            >
-              <SelectTrigger id="category-filter" className="w-[180px]">
-                <SelectValue placeholder="Todas as Categorias" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">Todas as Categorias</SelectItem>
-                {categories.map((category) => (
-                  <SelectItem key={category.id} value={String(category.id)}>
-                    {category.name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-        </CardContent>
-      </Card>
+      <Card className="gap-0 py-0">
+        <div className="flex items-center justify-between border-b px-4 py-3 sm:px-6">
+          <p className="text-sm font-medium" aria-live="polite">
+            {hasLoaded ? resultLabel : 'Carregando…'}
+          </p>
+          {hasAnyFilter && (
+            <Button variant="link" className="h-auto p-0 md:hidden" onClick={clearFilters}>
+              Limpar filtros
+            </Button>
+          )}
+        </div>
 
-      {/* Data Table */}
-      <Card>
-        <CardHeader>
-          <CardTitle>Todas as Transações ({pagination.total_items})</CardTitle>
-        </CardHeader>
-        <CardContent>
-          <div className="overflow-hidden rounded-md border">
-            <Table>
-              <TableHeader>
-                {table.getHeaderGroups().map((headerGroup) => (
-                  <TableRow key={headerGroup.id}>
-                    {headerGroup.headers.map((header) => (
-                      <TableHead
-                        key={header.id}
-                        className={cn(
-                          header.column.id === 'transaction_type'
-                            ? 'w-fit'
-                            : '',
-                          header.column.id === 'description' ? 'text-left' : ''
-                        )}
-                      >
-                        {header.isPlaceholder
-                          ? null
-                          : flexRender(
-                              header.column.columnDef.header,
-                              header.getContext()
-                            )}
-                      </TableHead>
-                    ))}
-                  </TableRow>
-                ))}
-              </TableHeader>
-              <TableBody>
-                {table.getRowModel().rows?.length ? (
-                  table.getRowModel().rows.map((row) => (
-                    <TableRow
-                      key={row.id}
-                      data-state={row.getIsSelected() && 'selected'}
-                    >
-                      {row.getVisibleCells().map((cell) => (
-                        <TableCell
-                          key={cell.id}
-                          className={cn(
-                            cell.column.id === 'transaction_type'
-                              ? 'w-fit'
-                              : '',
-                            cell.column.id === 'description' ? 'text-left' : ''
-                          )}
-                        >
-                          {flexRender(
-                            cell.column.columnDef.cell,
-                            cell.getContext()
-                          )}
-                        </TableCell>
-                      ))}
-                    </TableRow>
-                  ))
-                ) : (
-                  <TableRow>
-                    <TableCell
-                      colSpan={columns.length}
-                      className="h-24 text-center"
-                    >
-                      Nenhuma transação encontrada.
-                    </TableCell>
-                  </TableRow>
-                )}
-              </TableBody>
-            </Table>
-          </div>
-
-          {/* Pagination */}
-          <div className="flex items-center justify-end space-x-2 py-4">
-            <div className="flex-1 text-md text-muted-foreground">
-              Página {pagination.current_page} de {pagination.total_pages} (
-              {pagination.total_items} itens)
+        <div className={cn('transition-opacity', loading && hasLoaded && 'opacity-60')} aria-busy={loading}>
+          {!hasLoaded ? (
+            <div className="divide-y px-4 sm:px-6">
+              {Array.from({ length: 6 }, (_, i) => (
+                <div key={i} className="flex items-center gap-3 py-3">
+                  <Skeleton className="size-9 rounded-full" />
+                  <div className="flex-1 space-y-2">
+                    <Skeleton className="h-4 w-1/2" />
+                    <Skeleton className="h-3 w-1/3" />
+                  </div>
+                  <Skeleton className="h-5 w-20" />
+                </div>
+              ))}
             </div>
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() =>
-                setPagination((prev) => ({
-                  ...prev,
-                  current_page: prev.current_page - 1,
-                }))
-              }
-              disabled={pagination.current_page <= 1}
-            >
-              Anterior
-            </Button>
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() =>
-                setPagination((prev) => ({
-                  ...prev,
-                  current_page: prev.current_page + 1,
-                }))
-              }
-              disabled={pagination.current_page >= pagination.total_pages}
-            >
-              Próxima
-            </Button>
-          </div>
-        </CardContent>
+          ) : transactions.length === 0 ? (
+            hasAnyFilter ? (
+              <EmptyState
+                icon={SearchX}
+                title="Nenhum resultado"
+                description="Nenhuma transação corresponde à busca ou aos filtros."
+                action={
+                  <Button variant="outline" onClick={clearFilters}>
+                    Limpar filtros
+                  </Button>
+                }
+              />
+            ) : (
+              <EmptyState
+                icon={Receipt}
+                title="Nenhuma transação ainda"
+                description="Use o botão “Nova transação” para lançar a primeira."
+              />
+            )
+          ) : (
+            <>
+              {/* Mobile: lista agrupada por dia */}
+              <div className="md:hidden">
+                {groups.map(([day, items]) => (
+                  <section key={day} aria-label={formatDate(day)}>
+                    <h2 className="sticky top-[calc(3.5rem+env(safe-area-inset-top))] z-10 border-b bg-muted/80 px-4 py-1.5 font-sans text-xs font-semibold text-muted-foreground backdrop-blur">
+                      {formatDayLabel(day)}
+                    </h2>
+                    <div className="divide-y px-4">
+                      {items.map((transaction) => (
+                        <TransactionItem
+                          key={transaction.id}
+                          transaction={transaction}
+                          hideDate
+                          onEdit={() => handleEditClick(transaction)}
+                          onDelete={() => handleDeleteClick(transaction)}
+                        />
+                      ))}
+                    </div>
+                  </section>
+                ))}
+              </div>
+
+              {/* Desktop: tabela */}
+              <Table className="hidden md:table">
+                <TableHeader>
+                  <TableRow className="hover:bg-transparent">
+                    <TableHead className="pl-6 text-xs text-muted-foreground">Data</TableHead>
+                    <TableHead className="text-xs text-muted-foreground">Descrição</TableHead>
+                    <TableHead className="text-xs text-muted-foreground">Categoria</TableHead>
+                    <TableHead className="text-xs text-muted-foreground">Pagamento</TableHead>
+                    <TableHead className="text-right text-xs text-muted-foreground">Valor</TableHead>
+                    <TableHead className="w-24 pr-6">
+                      <span className="sr-only">Ações</span>
+                    </TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {transactions.map((transaction) => (
+                    <TableRow key={transaction.id}>
+                      <TableCell className="pl-6 text-muted-foreground" title={formatDate(transaction.transaction_date)}>
+                        {formatDateShort(transaction.transaction_date)}
+                      </TableCell>
+                      <TableCell className="max-w-64 truncate font-medium" title={transaction.description}>
+                        {transaction.description || (
+                          <span className="text-muted-foreground">Sem descrição</span>
+                        )}
+                      </TableCell>
+                      <TableCell className="max-w-48 truncate" title={transaction.category.name}>
+                        {transaction.category.name}
+                      </TableCell>
+                      <TableCell>{translateTransactionPaymentMethod(transaction.payment_method)}</TableCell>
+                      <TableCell className="text-right">
+                        <Money
+                          value={transaction.amount}
+                          tone={transaction.transaction_type}
+                          signed
+                          className="font-semibold"
+                        />
+                      </TableCell>
+                      <TableCell className="pr-6">
+                        <TransactionActions
+                          inline
+                          onEdit={() => handleEditClick(transaction)}
+                          onDelete={() => handleDeleteClick(transaction)}
+                        />
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </>
+          )}
+        </div>
+
+        {/* Paginação */}
+        {pagination.total_pages > 1 && (
+          <nav
+            aria-label="Paginação"
+            className="flex flex-col gap-3 border-t px-4 py-3 sm:flex-row sm:items-center sm:justify-between sm:px-6"
+          >
+            <p className="text-sm text-muted-foreground">
+              Página {pagination.current_page} de {pagination.total_pages} · {resultLabel}
+            </p>
+            <div className="grid grid-cols-2 gap-2 sm:flex">
+              <Button
+                variant="outline"
+                size="lg"
+                onClick={() => goToPage(page - 1)}
+                disabled={page <= 1 || loading}
+              >
+                <ChevronLeft aria-hidden />
+                Anterior
+              </Button>
+              <Button
+                variant="outline"
+                size="lg"
+                onClick={() => goToPage(page + 1)}
+                disabled={page >= pagination.total_pages || loading}
+              >
+                Próxima
+                <ChevronRight aria-hidden />
+              </Button>
+            </div>
+          </nav>
+        )}
       </Card>
+
+      {/* Filtros no mobile: aplicam na hora; o botão só fecha e mostra a contagem */}
+      <Sheet open={isFilterSheetOpen} onOpenChange={setIsFilterSheetOpen}>
+        <SheetContent side="bottom" className="rounded-t-2xl pb-[env(safe-area-inset-bottom)]">
+          <SheetHeader>
+            <SheetTitle>Filtros</SheetTitle>
+            <SheetDescription className="sr-only">Filtrar transações por tipo e categoria</SheetDescription>
+          </SheetHeader>
+          <div className="space-y-4 px-4">
+            <div className="space-y-2">
+              <p className="text-sm font-medium">Tipo</p>
+              <TypeToggle value={typeFilter} onChange={changeType} className="[&>button]:h-10" />
+            </div>
+            <div className="space-y-2">
+              <label htmlFor="category-filter-mobile" className="text-sm font-medium">
+                Categoria
+              </label>
+              {categorySelect('category-filter-mobile', 'w-full')}
+            </div>
+          </div>
+          <SheetFooter className="grid grid-cols-2 gap-2">
+            <Button variant="outline" size="lg" onClick={clearFilters} disabled={!hasAnyFilter}>
+              Limpar
+            </Button>
+            <Button size="lg" onClick={() => setIsFilterSheetOpen(false)}>
+              {loading ? 'Ver resultados' : `Ver ${resultLabel}`}
+            </Button>
+          </SheetFooter>
+        </SheetContent>
+      </Sheet>
 
       {/* Edit Transaction Modal */}
       {isEditModalOpen && (
@@ -471,7 +491,7 @@ export default function Transactions() {
         <DeleteConfirmationModal
           open={isDeleteModalOpen}
           onOpenChange={setIsDeleteModalOpen}
-          transactionId={selectedTransaction ? selectedTransaction.id : null}
+          transaction={selectedTransaction}
         />
       )}
     </div>

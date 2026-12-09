@@ -1,596 +1,321 @@
-import api from '@/lib/api';
-import { cn, formatCurrencyBRL, monthNames } from '@/lib/utils';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+﻿import api from '@/lib/api';
+import { cn, formatCurrencyBRL, monthNames, parseDate } from '@/lib/utils';
+import { useEffect, useMemo, useState } from 'react';
 import type { ChartsData, TransactionsSummary } from '@/lib/types';
-import { TrendingUp, TrendingDown, DollarSign, Percent } from 'lucide-react';
-
-import {
-  LabelList,
-  XAxis,
-  YAxis,
-  CartesianGrid,
-  BarChart,
-  Bar,
-  Pie,
-  PieChart,
-} from 'recharts';
-
+import { BarChart3, DollarSign, PieChart, TrendingDown, TrendingUp } from 'lucide-react';
+import { Bar, BarChart, CartesianGrid, XAxis, YAxis } from 'recharts';
 import {
   type ChartConfig,
   ChartContainer,
+  ChartLegend,
+  ChartLegendContent,
   ChartTooltip,
   ChartTooltipContent,
 } from '@/components/ui/chart';
-
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from '@/components/ui/card';
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { Skeleton } from '@/components/ui/skeleton';
 import { useRefreshContext } from '@/context/PageRefreshContext';
+import Money from '@/components/money';
+import StatCard from '@/components/stat-card';
+import PageHeader from '@/components/page-header';
+import EmptyState from '@/components/empty-state';
+import { useMediaQuery } from '@/lib/use-media-query';
 
 const chartConfig = {
-  receita: {
-    label: 'Receita',
-    color: 'hsl(var(--chart-1))',
-  },
-  despesa: {
-    label: 'Despesa',
-    color: 'hsl(var(--chart-2))',
-  },
-  value: {
-    label: 'Valor',
-  },
+  receita: { label: 'Receita', color: 'var(--income)' },
+  despesa: { label: 'Despesa', color: 'var(--expense)' },
 } satisfies ChartConfig;
 
-const RED_PIE_COLORS = [
-  'oklch(0.5 0.25 29.5)',
-  'oklch(0.4 0.25 29.5)',
-  'oklch(0.75 0.25 29.5)',
-  'oklch(0.85 0.25 29.5)',
-  'oklch(0.9 0.25 29.5)',
-];
+const compactBRL = new Intl.NumberFormat('pt-BR', {
+  style: 'currency',
+  currency: 'BRL',
+  notation: 'compact',
+  maximumFractionDigits: 1,
+});
 
-const GREEN_PIE_COLORS = [
-  '#22c55e', // verde claro
-  '#16a34a', // verde médio
-  '#15803d', // verde escuro
-  '#4ade80', // verde pastel
-  '#86efac', // verde suave
-];
+const percent = (value: number) => `${value.toLocaleString('pt-BR', { maximumFractionDigits: 1 })}%`;
+
+const CHART_HEIGHT = 'h-[260px]';
+
+type Series = { label: string; receita: number; despesa: number };
+
+// Tooltip com valor em BRL (o padrão do shadcn usa toLocaleString cru e esconde zeros).
+const moneyTooltip = (labelPrefix = '') => (
+  <ChartTooltipContent
+    labelFormatter={(label) => `${labelPrefix}${label}`}
+    formatter={(value, name) => (
+      <div className="flex w-full items-center gap-2">
+        <span
+          className="size-2.5 shrink-0 rounded-[2px]"
+          style={{ background: `var(--color-${name})` }}
+          aria-hidden
+        />
+        <span className="flex-1 text-muted-foreground">
+          {chartConfig[name as keyof typeof chartConfig]?.label ?? name}
+        </span>
+        <span className="font-medium tabular-nums">{formatCurrencyBRL(Number(value))}</span>
+      </div>
+    )}
+  />
+);
+
+function IncomeExpenseChart({ data, labelPrefix, summary }: { data: Series[]; labelPrefix?: string; summary: string }) {
+  const reduceMotion = useMediaQuery('(prefers-reduced-motion: reduce)');
+  return (
+    <div role="img" aria-label={summary}>
+      <ChartContainer config={chartConfig} className={cn(CHART_HEIGHT, 'aspect-auto w-full')}>
+        <BarChart data={data} margin={{ top: 8, left: 0, right: 0 }} barGap={2}>
+          <CartesianGrid vertical={false} strokeOpacity={0.5} />
+          <XAxis dataKey="label" tickLine={false} axisLine={false} tickMargin={8} minTickGap={8} />
+          <YAxis
+            tickLine={false}
+            axisLine={false}
+            width={64}
+            tickFormatter={(value: number) => compactBRL.format(value)}
+          />
+          <ChartTooltip cursor={{ fill: 'var(--muted)', opacity: 0.5 }} content={moneyTooltip(labelPrefix)} />
+          <ChartLegend content={<ChartLegendContent />} />
+          <Bar dataKey="receita" fill="var(--color-receita)" radius={[4, 4, 0, 0]} isAnimationActive={!reduceMotion} />
+          <Bar dataKey="despesa" fill="var(--color-despesa)" radius={[4, 4, 0, 0]} isAnimationActive={!reduceMotion} />
+        </BarChart>
+      </ChartContainer>
+    </div>
+  );
+}
+
+type Ranked = { name: string; percent: number; value: number };
+
+/** Barras horizontais ranqueadas — nome e valor escritos, cor só reforça o tipo. */
+function CategoryRanking({ items, tone }: { items: Ranked[]; tone: 'income' | 'expense' }) {
+  if (items.length === 0) {
+    return (
+      <EmptyState
+        icon={PieChart}
+        title={tone === 'income' ? 'Nenhuma receita no mês' : 'Nenhuma despesa no mês'}
+      />
+    );
+  }
+  const max = items[0].percent;
+  return (
+    <ul className="space-y-4">
+      {items.map((item) => (
+        <li key={item.name}>
+          <div className="flex items-baseline justify-between gap-3 text-sm">
+            <span className="min-w-0 truncate font-medium" title={item.name}>
+              {item.name}
+            </span>
+            <span className="shrink-0 tabular-nums">
+              <Money value={item.value} className="font-medium" />
+              <span className="ml-2 text-muted-foreground">{percent(item.percent)}</span>
+            </span>
+          </div>
+          <div className="mt-1.5 h-2 rounded-full bg-muted">
+            <div
+              className={cn('h-full rounded-full', tone === 'income' ? 'bg-income' : 'bg-expense')}
+              style={{ width: `${(item.percent / max) * 100}%` }}
+            />
+          </div>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+const rank = (data: Record<string, number> | undefined, total: number): Ranked[] =>
+  Object.entries(data ?? {})
+    .filter(([, pct]) => pct > 0)
+    .map(([name, pct]) => ({ name, percent: pct, value: (pct / 100) * total }))
+    .sort((a, b) => b.percent - a.percent);
+
+const ChartSkeleton = () => <Skeleton className={cn(CHART_HEIGHT, 'w-full')} />;
 
 export default function Reports() {
-  const [monthlySummary, setMonthlySummary] = useState<TransactionsSummary>({
-    type: '',
-    start_date: '',
-    end_date: '',
-    total_income: 0,
-    total_expense: 0,
-    net_profit: 0,
-    profit_margin: 0,
-    profit_margin_percent: 0,
-    differences: {
-      income_percent_change: 0,
-      expense_percent_change: 0,
-      net_profit_percent_change: 0,
-      profit_margin_percent_change: 0,
-    },
-  });
-
+  const [summary, setSummary] = useState<TransactionsSummary | null>(null);
   const [chartsData, setChartsData] = useState<ChartsData | null>(null);
+  const [categoryTab, setCategoryTab] = useState<'income' | 'expense'>('income');
   const { refreshKey } = useRefreshContext();
 
-  const fetchSummaryData = useCallback(async () => {
-    try {
-      const response = await api.get('/api/transactions/summary', {
-        params: {
-          type: 'monthly',
-        },
-      });
-      setMonthlySummary(response.data);
-    } catch (error) {
-      console.error('Erro ao buscar resumo mensal:', error);
-    }
-  }, []);
-
-  const fetchChartsData = useCallback(async () => {
-    try {
-      const response = await api.get<ChartsData>('/api/transactions/charts');
-      setChartsData(response.data);
-    } catch (error) {
-      console.error('Erro ao buscar dados dos gráficos:', error);
-    }
-  }, []);
-
   useEffect(() => {
-    fetchSummaryData();
-    fetchChartsData();
-  }, [fetchSummaryData, fetchChartsData, refreshKey]);
+    let ignore = false;
+    api
+      .get<TransactionsSummary>('/api/transactions/summary', { params: { type: 'monthly' } })
+      .then((r) => !ignore && setSummary(r.data))
+      .catch((error) => console.error('Erro ao buscar resumo mensal:', error));
+    api
+      .get<ChartsData>('/api/transactions/charts')
+      .then((r) => !ignore && setChartsData(r.data))
+      .catch((error) => console.error('Erro ao buscar dados dos gráficos:', error));
+    return () => {
+      ignore = true;
+    };
+  }, [refreshKey]);
 
-  // Transformar dados do gráfico mensal
-  const transformedMonthlyData = useMemo(() => {
-    if (!chartsData?.monthlyChart) return [];
-    const sortedDays = Object.keys(chartsData.monthlyChart).sort(
-      (a, b) => parseInt(a, 10) - parseInt(b, 10)
-    );
+  const income = summary?.total_income ?? 0;
+  const expense = Math.abs(summary?.total_expense ?? 0);
+  const diff = summary?.differences;
 
-    return sortedDays.map((day) => ({
-      day: day,
-      receita: chartsData.monthlyChart[day].incomes,
-      despesa: chartsData.monthlyChart[day].expenses,
-    }));
-  }, [chartsData]);
+  const monthLabel = summary?.start_date
+    ? parseDate(summary.start_date).toLocaleDateString('pt-BR', { month: 'long', year: 'numeric' })
+    : '';
 
-  // Transformar dados do gráfico anual
-  const transformedAnnualData = useMemo(() => {
-    if (!chartsData?.annualChart) return [];
-    return Object.keys(chartsData.annualChart).map((monthKey) => ({
-      month: monthNames[monthKey] || monthKey,
-      receita: chartsData.annualChart[monthKey].incomes,
-      despesa: chartsData.annualChart[monthKey].expenses,
-    }));
-  }, [chartsData]);
+  const daily = useMemo<Series[]>(
+    () =>
+      Object.keys(chartsData?.monthlyChart ?? {})
+        .sort((a, b) => Number(a) - Number(b))
+        .map((day) => ({
+          label: day,
+          receita: chartsData!.monthlyChart[day].incomes,
+          despesa: chartsData!.monthlyChart[day].expenses,
+        })),
+    [chartsData]
+  );
 
-  // Config dos gráficos de categorias
-  const incomesPieChartConfig = useMemo(() => {
-    if (!chartsData?.incomesPieChart) return {};
-    const config: ChartConfig = {};
-    Object.keys(chartsData.incomesPieChart).forEach((categoryName, index) => {
-      config[categoryName] = {
-        label: categoryName,
-        color: GREEN_PIE_COLORS[index % GREEN_PIE_COLORS.length],
-      };
-    });
-    return config;
-  }, [chartsData]);
+  const annual = useMemo<Series[]>(
+    () =>
+      Object.entries(chartsData?.annualChart ?? {}).map(([month, v]) => ({
+        label: monthNames[month] ?? month,
+        receita: v.incomes,
+        despesa: v.expenses,
+      })),
+    [chartsData]
+  );
 
-  const expensesPieChartConfig = useMemo(() => {
-    if (!chartsData?.expensesPieChart) return {};
-    const config: ChartConfig = {};
-    Object.keys(chartsData.expensesPieChart).forEach((categoryName, index) => {
-      config[categoryName] = {
-        label: categoryName,
-        color: RED_PIE_COLORS[index % RED_PIE_COLORS.length],
-      };
-    });
-    return config;
-  }, [chartsData]);
+  const incomeRank = useMemo(() => rank(chartsData?.incomesPieChart, income), [chartsData, income]);
+  const expenseRank = useMemo(() => rank(chartsData?.expensesPieChart, expense), [chartsData, expense]);
 
-  // Transformar dados dos gráficos de categorias
-  const transformedIncomesPieData = useMemo(() => {
-    if (!chartsData?.incomesPieChart) return [];
-    return Object.keys(chartsData.incomesPieChart)
-      .map((categoryName, index) => ({
-        name: categoryName,
-        value: chartsData.incomesPieChart[categoryName],
-        fill: GREEN_PIE_COLORS[index % GREEN_PIE_COLORS.length],
-      }))
-      .filter((item) => item.value > 0);
-  }, [chartsData]);
+  const annualIncome = annual.reduce((s, m) => s + m.receita, 0);
+  const annualExpense = annual.reduce((s, m) => s + m.despesa, 0);
+  const hasDaily = daily.some((d) => d.receita || d.despesa);
+  const hasAnnual = annualIncome > 0 || annualExpense > 0;
 
-  const transformedExpensesPieData = useMemo(() => {
-    if (!chartsData?.expensesPieChart) return [];
-    return Object.keys(chartsData.expensesPieChart)
-      .map((categoryName) => ({
-        name: categoryName,
-        value: chartsData.expensesPieChart[categoryName],
-        fill: `var(--color-${categoryName})`,
-      }))
-      .filter((item) => item.value > 0);
-  }, [chartsData]);
+  const categoryCard = (tone: 'income' | 'expense', className?: string) => (
+    <Card className={className}>
+      <CardHeader>
+        <CardTitle>{tone === 'income' ? 'Receitas por categoria' : 'Despesas por categoria'}</CardTitle>
+        <CardDescription>Participação de cada categoria no mês</CardDescription>
+      </CardHeader>
+      <CardContent>
+        {chartsData ? (
+          <CategoryRanking items={tone === 'income' ? incomeRank : expenseRank} tone={tone} />
+        ) : (
+          <div className="space-y-4">
+            {[0, 1, 2].map((i) => (
+              <Skeleton key={i} className="h-9 w-full" />
+            ))}
+          </div>
+        )}
+      </CardContent>
+    </Card>
+  );
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-3xl font-bold">Relatórios Financeiros</h1>
-          <p className="text-muted-foreground">
-            Analise o desempenho financeiro da sua oficina
-          </p>
-        </div>
+      <PageHeader
+        title="Relatórios"
+        description={monthLabel ? <span className="inline-block first-letter:uppercase">{monthLabel}</span> : 'Desempenho do mês e do ano'}
+      />
+
+      {/* KPIs do mês — mesmo padrão do Painel */}
+      <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-3 lg:gap-6">
+        <StatCard
+          emphasis
+          className="col-span-2 lg:col-span-1"
+          label="Lucro do mês"
+          icon={DollarSign}
+          value={summary ? <Money value={summary.net_profit} tone="auto" /> : <Skeleton className="h-9 w-40" />}
+          change={diff?.net_profit_percent_change}
+          footer={
+            <p className="text-sm text-muted-foreground">
+              Margem de lucro{' '}
+              {summary ? (
+                <Money value={summary.profit_margin_percent} tone="auto" format="percent" className="font-semibold" />
+              ) : (
+                '—'
+              )}
+            </p>
+          }
+        />
+        <StatCard
+          label="Receita"
+          icon={TrendingUp}
+          tone="income"
+          value={summary ? <Money value={income} tone="income" /> : <Skeleton className="h-7 w-24" />}
+          change={diff?.income_percent_change}
+        />
+        <StatCard
+          label="Despesa"
+          icon={TrendingDown}
+          tone="expense"
+          value={summary ? <Money value={expense} tone="expense" /> : <Skeleton className="h-7 w-24" />}
+          change={diff?.expense_percent_change}
+          lowerIsBetter
+        />
       </div>
 
-      {/* Métricas principais */}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
-        <Card>
-          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-md font-medium">
-              Receita Mensal
-            </CardTitle>
-            <TrendingUp className="h-5 w-5 text-muted-foreground" />
-          </CardHeader>
-          <CardContent>
-            <div
-              className={cn(
-                'text-2xl font-bold',
-                monthlySummary.total_income >= 0
-                  ? 'text-green-600'
-                  : 'text-red-600'
-              )}
-            >
-              {formatCurrencyBRL(monthlySummary.total_income)}
-            </div>
-            {monthlySummary.differences && (
-              <p
-                className={cn(
-                  'text-xs',
-                  monthlySummary.differences.income_percent_change >= 0
-                    ? 'text-green-600'
-                    : 'text-red-600'
-                )}
-              >
-                {monthlySummary.differences.income_percent_change.toFixed(1)}%
-                em relação ao mês anterior
-              </p>
-            )}
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-md font-medium">
-              Despesa Mensal
-            </CardTitle>
-            <TrendingDown className="h-5 w-5 text-muted-foreground" />
-          </CardHeader>
-          <CardContent>
-            <div
-              className={cn(
-                'text-2xl font-bold',
-                monthlySummary.total_expense <= 0
-                  ? 'text-red-600'
-                  : 'text-green-600'
-              )}
-            >
-              {formatCurrencyBRL(monthlySummary.total_expense)}
-            </div>
-            {monthlySummary.differences && (
-              <p
-                className={cn(
-                  'text-xs',
-                  monthlySummary.differences.expense_percent_change > 0
-                    ? 'text-red-600'
-                    : 'text-green-600'
-                )}
-              >
-                {monthlySummary.differences.expense_percent_change.toFixed(1)}%
-                em relação ao mês anterior
-              </p>
-            )}
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-md font-medium">Lucro Líquido</CardTitle>
-            <DollarSign className="h-5 w-5 text-muted-foreground" />
-          </CardHeader>
-          <CardContent>
-            <div
-              className={cn(
-                'text-2xl font-bold',
-                monthlySummary.net_profit >= 0
-                  ? 'text-green-600'
-                  : 'text-red-600'
-              )}
-            >
-              {formatCurrencyBRL(monthlySummary.net_profit)}
-            </div>
-            {monthlySummary.differences && (
-              <p
-                className={cn(
-                  'text-xs',
-                  monthlySummary.differences.net_profit_percent_change >= 0
-                    ? 'text-green-600'
-                    : 'text-red-600'
-                )}
-              >
-                {monthlySummary.differences.net_profit_percent_change.toFixed(
-                  1
-                )}
-                % em relação ao mês anterior
-              </p>
-            )}
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-md font-medium">
-              Margem de Lucro
-            </CardTitle>
-            <Percent className="h-5 w-5 text-muted-foreground" />
-          </CardHeader>
-          <CardContent>
-            <div
-              className={cn(
-                'text-2xl font-bold',
-                monthlySummary.profit_margin_percent >= 0
-                  ? 'text-green-600'
-                  : 'text-red-600'
-              )}
-            >
-              {monthlySummary.profit_margin_percent.toFixed(1)}%
-            </div>
-            {monthlySummary.differences && (
-              <p
-                className={cn(
-                  'text-xs',
-                  monthlySummary.differences.profit_margin_percent_change >= 0
-                    ? 'text-green-600'
-                    : 'text-red-600'
-                )}
-              >
-                {monthlySummary.differences.profit_margin_percent_change.toFixed(
-                  1
-                )}
-                % em relação ao mês anterior
-              </p>
-            )}
-          </CardContent>
-        </Card>
-      </div>
-
-      {/* Monthly Income and Expense Bar Chart (Diário) */}
-      <Card className="col-span-1 md:col-span-2 lg:col-span-3">
+      {/* Receitas × despesas por dia */}
+      <Card>
         <CardHeader>
-          <CardTitle>Receitas e Despesas Diárias</CardTitle>
-          <CardDescription>
-            Visão geral de receitas e despesas por dia do mês atual
-          </CardDescription>
+          <CardTitle>Receitas e despesas por dia</CardTitle>
+          <CardDescription>Dia a dia do mês atual</CardDescription>
         </CardHeader>
         <CardContent>
-          <ChartContainer config={chartConfig} className="min-h-[250px] w-full">
-            <BarChart
-              accessibilityLayer
-              data={transformedMonthlyData}
-              margin={{
-                top: 20,
-              }}
-            >
-              <CartesianGrid vertical={false} />
-              <XAxis
-                dataKey="day"
-                tickLine={true}
-                tickMargin={10}
-                axisLine={true}
-                textAnchor="end"
-                height={60}
-                interval={0}
-              />
-              <YAxis
-                tickFormatter={(value) => formatCurrencyBRL(value)}
-                width={80}
-              />{' '}
-              <ChartTooltip
-                cursor={false}
-                content={
-                  <ChartTooltipContent
-                    formatter={(value: any, name: string | number) => {
-                      const label =
-                        name === 'receita' ? ' Receita' : ' Despesa';
-                      return [`${formatCurrencyBRL(Number(value))}`, label] as [
-                        string,
-                        string
-                      ];
-                    }}
-                  />
-                }
-              />
-              <Bar dataKey="receita" fill="#22c55e" radius={4}>
-                <LabelList
-                  position="top"
-                  offset={12}
-                  className="fill-foreground"
-                  fontSize={12}
-                  formatter={(value: number) =>
-                    value === 0 ? '' : formatCurrencyBRL(value)
-                  }
-                />
-              </Bar>
-              <Bar dataKey="despesa" fill="#ef4444" radius={4}>
-                <LabelList
-                  position="top"
-                  offset={12}
-                  className="fill-foreground"
-                  fontSize={12}
-                  formatter={(value: number) =>
-                    value === 0 ? '' : formatCurrencyBRL(value)
-                  }
-                />
-              </Bar>
-            </BarChart>
-          </ChartContainer>
+          {!chartsData ? (
+            <ChartSkeleton />
+          ) : hasDaily ? (
+            <IncomeExpenseChart
+              data={daily}
+              labelPrefix="Dia "
+              summary={`Receitas e despesas por dia do mês: receita total ${formatCurrencyBRL(income)}, despesa total ${formatCurrencyBRL(expense)}.`}
+            />
+          ) : (
+            <EmptyState icon={BarChart3} title="Nenhuma movimentação no mês" />
+          )}
         </CardContent>
       </Card>
 
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        {/* Gráfico de Pizza - Receitas por Categoria */}
-        <Card className="flex flex-col">
-          <CardHeader className="items-center pb-0">
-            <CardTitle>Receitas por Categoria</CardTitle>
-            <CardDescription>
-              Distribuição das receitas por categoria no mês atual
-            </CardDescription>
-          </CardHeader>
-          <CardContent className="flex-1 pb-0">
-            <ChartContainer
-              config={incomesPieChartConfig}
-              className="[&_.recharts-text]:fill-foreground mx-auto aspect-square max-h-[250px]"
+      {/* Categorias: abas no mobile, lado a lado no lg */}
+      <div className="lg:hidden">
+        <div role="tablist" aria-label="Categorias" className="mb-3 grid grid-cols-2 gap-1 rounded-lg bg-muted p-1">
+          {(['income', 'expense'] as const).map((tone) => (
+            <button
+              key={tone}
+              type="button"
+              role="tab"
+              aria-selected={categoryTab === tone}
+              onClick={() => setCategoryTab(tone)}
+              className={cn(
+                'h-10 cursor-pointer rounded-md text-sm font-medium transition-colors outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50',
+                categoryTab === tone ? 'bg-card text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'
+              )}
             >
-              <PieChart>
-                <ChartTooltip
-                  cursor={false}
-                  content={
-                    <ChartTooltipContent
-                      nameKey="name"
-                      formatter={(
-                        value: any,
-                        name: string | number,
-                        entry: any
-                      ) => {
-                        const categoryName =
-                          entry?.payload?.name ?? String(name);
-                        return [
-                          `${formatCurrencyBRL(Number(value))} `,
-                          categoryName,
-                        ];
-                      }}
-                    />
-                  }
-                />
-                <Pie
-                  data={transformedIncomesPieData}
-                  dataKey="value"
-                  nameKey="name"
-                  stroke="var(--color-card)"
-                >
-                  <LabelList
-                    dataKey="name"
-                    className="fill-foreground"
-                    stroke="none"
-                    fontSize={12}
-                    formatter={(value: number, entry: any) => {
-                      const name = entry?.payload?.name ?? '';
-                      return value > 0
-                        ? `${name}: ${formatCurrencyBRL(Number(value))}`
-                        : '';
-                    }}
-                  />
-                </Pie>
-              </PieChart>
-            </ChartContainer>
-          </CardContent>
-        </Card>
-
-        {/* Gráfico de Pizza - Despesas por Categoria */}
-        <Card className="flex flex-col">
-          <CardHeader className="items-center pb-0">
-            <CardTitle>Despesas por Categoria</CardTitle>
-            <CardDescription>
-              Distribuição das despesas por categoria no mês atual
-            </CardDescription>
-          </CardHeader>
-          <CardContent className="flex-1 pb-0">
-            <ChartContainer
-              config={expensesPieChartConfig}
-              className="[&_.recharts-text]:fill-foreground mx-auto aspect-square max-h-[250px]"
-            >
-              <PieChart>
-                <ChartTooltip
-                  cursor={false}
-                  content={
-                    <ChartTooltipContent
-                      nameKey="name"
-                      formatter={(
-                        value: any,
-                        name: string | number,
-                        entry: any
-                      ) => {
-                        const categoryName =
-                          entry?.payload?.name ?? String(name);
-                        return [
-                          `${formatCurrencyBRL(Number(value))} `,
-                          categoryName,
-                        ];
-                      }}
-                    />
-                  }
-                />
-                <Pie
-                  data={transformedExpensesPieData}
-                  dataKey="value"
-                  nameKey="name"
-                  stroke="var(--color-card)"
-                >
-                  <LabelList
-                    dataKey="name"
-                    className="fill-foreground"
-                    stroke="none"
-                    fontSize={12}
-                    formatter={(value: number, entry: any) => {
-                      const name = entry?.payload?.name ?? '';
-                      return value > 0
-                        ? `${name}: ${formatCurrencyBRL(Number(value))}`
-                        : '';
-                    }}
-                  />
-                </Pie>
-              </PieChart>
-            </ChartContainer>
-          </CardContent>
-        </Card>
+              {tone === 'income' ? 'Receitas' : 'Despesas'}
+            </button>
+          ))}
+        </div>
+        <div role="tabpanel">{categoryCard(categoryTab)}</div>
+      </div>
+      <div className="hidden gap-6 lg:grid lg:grid-cols-2">
+        {categoryCard('income')}
+        {categoryCard('expense')}
       </div>
 
-      {/* Annual Income and Expense Bar Chart (Anual) */}
-      <Card className="col-span-1 md:col-span-2 lg:col-span-3">
+      {/* Ano */}
+      <Card>
         <CardHeader>
-          <CardTitle>Receitas e Despesas Anuais</CardTitle>
-          <CardDescription>
-            Visão geral de receitas e despesas por mês do ano atual
-          </CardDescription>
+          <CardTitle>Receitas e despesas no ano</CardTitle>
+          <CardDescription>Totais por mês do ano atual</CardDescription>
         </CardHeader>
         <CardContent>
-          <ChartContainer config={chartConfig} className="min-h-[250px] w-full">
-            <BarChart
-              accessibilityLayer
-              data={transformedAnnualData}
-              margin={{
-                top: 20,
-              }}
-            >
-              <CartesianGrid vertical={false} />
-              <XAxis
-                dataKey="month"
-                tickLine={false}
-                tickMargin={10}
-                axisLine={false}
-              />
-              <YAxis
-                tickFormatter={(value) => formatCurrencyBRL(value)}
-                width={80}
-              />{' '}
-              <ChartTooltip
-                cursor={false}
-                content={
-                  <ChartTooltipContent
-                    formatter={(value: any, name: string | number) => {
-                      const label =
-                        name === 'receita' ? ' Receita' : ' Despesa';
-                      return [`${formatCurrencyBRL(Number(value))}`, label] as [
-                        string,
-                        string
-                      ];
-                    }}
-                  />
-                }
-              />
-              <Bar dataKey="receita" fill="#22c55e" radius={4}>
-                <LabelList
-                  position="top"
-                  offset={12}
-                  className="fill-foreground"
-                  fontSize={12}
-                  formatter={(value: number) =>
-                    value === 0 ? '' : formatCurrencyBRL(value)
-                  }
-                />
-              </Bar>
-              <Bar dataKey="despesa" fill="#ef4444" radius={4}>
-                <LabelList
-                  position="top"
-                  offset={12}
-                  className="fill-foreground"
-                  fontSize={12}
-                  formatter={(value: number) =>
-                    value === 0 ? '' : formatCurrencyBRL(value)
-                  }
-                />
-              </Bar>
-            </BarChart>
-          </ChartContainer>
+          {!chartsData ? (
+            <ChartSkeleton />
+          ) : hasAnnual ? (
+            <IncomeExpenseChart
+              data={annual}
+              summary={`Receitas e despesas por mês no ano: receita total ${formatCurrencyBRL(annualIncome)}, despesa total ${formatCurrencyBRL(annualExpense)}.`}
+            />
+          ) : (
+            <EmptyState icon={BarChart3} title="Nenhuma movimentação no ano" />
+          )}
         </CardContent>
       </Card>
     </div>

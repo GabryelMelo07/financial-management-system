@@ -1,38 +1,78 @@
-import { useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 
-import type { Page } from "@/lib/types";
+import Dashboard from '@/pages/dashboard';
+import Transactions from '@/pages/transactions';
+import Reports from '@/pages/reports';
 
-import Dashboard from "@/pages/dashboard";
-import Transactions from "@/pages/transactions";
-import Reports from "@/pages/reports";
+import AppShell from '@/components/app-shell';
+import AddOrEditTransactionModal from '@/components/add-or-edit-transaction-modal';
+import { pageFromHash } from '@/lib/nav';
 
-import Navbar from "@/components/navbar";
-import { Separator } from "./ui/separator";
+// ponytail: roteamento por hash (#/painel) em vez de react-router — 3 páginas, sem parâmetros.
+function subscribeHash(onChange: () => void) {
+  window.addEventListener('hashchange', onChange);
+  return () => window.removeEventListener('hashchange', onChange);
+}
+
+const pages = {
+  dashboard: Dashboard,
+  transactions: Transactions,
+  reports: Reports,
+};
 
 export default function AppContent() {
-  const [currentPage, setCurrentPage] = useState<Page>("dashboard");
+  const currentPage = useSyncExternalStore(subscribeHash, pageFromHash);
+  const [isTransactionModalOpen, setIsTransactionModalOpen] = useState(false);
+  const mainRef = useRef<HTMLElement>(null);
+  const isFirstRender = useRef(true);
 
-  const renderPage = () => {
-    switch (currentPage) {
-      case "dashboard":
-        return <Dashboard />;
-      case "transactions":
-        return <Transactions />;
-      case "reports":
-        return <Reports />;
-      default:
-        return <Dashboard />;
+  // Ao trocar de página: volta ao topo e move o foco para o conteúdo (leitores de tela).
+  useEffect(() => {
+    if (isFirstRender.current) {
+      isFirstRender.current = false;
+      return;
     }
-  };
+    window.scrollTo(0, 0);
+    mainRef.current?.focus({ preventScroll: true });
+  }, [currentPage]);
+
+  const CurrentPage = pages[currentPage];
 
   return (
-    <div className="min-h-screen bg-background">
-      <Navbar
+    <div className="min-h-dvh bg-background">
+      {/* href="#conteudo" trocaria a rota (hash); por isso o foco é feito no clique */}
+      <a
+        href="#conteudo"
+        onClick={(e) => {
+          e.preventDefault();
+          mainRef.current?.focus();
+        }}
+        className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50 focus:rounded-md focus:bg-primary focus:px-4 focus:py-2 focus:text-primary-foreground"
+      >
+        Pular para o conteúdo
+      </a>
+
+      <AppShell
         currentPage={currentPage}
-        setCurrentPage={setCurrentPage}
+        onNewTransaction={() => setIsTransactionModalOpen(true)}
       />
-      <Separator /> 
-      <main className="max-w-7xl mx-auto p-6">{renderPage()}</main>
+
+      <main
+        id="conteudo"
+        ref={mainRef}
+        tabIndex={-1}
+        className="outline-none lg:pl-60"
+      >
+        <div className="mx-auto max-w-6xl px-4 pt-6 pb-[calc(9rem+env(safe-area-inset-bottom))] sm:px-6 lg:pt-8 lg:pb-8">
+          <CurrentPage />
+        </div>
+      </main>
+
+      <AddOrEditTransactionModal
+        open={isTransactionModalOpen}
+        onOpenChange={setIsTransactionModalOpen}
+        transaction={null}
+      />
     </div>
   );
 }

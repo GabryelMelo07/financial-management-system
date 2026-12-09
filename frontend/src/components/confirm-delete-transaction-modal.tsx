@@ -1,70 +1,89 @@
-'use client';
-
 import api from '@/lib/api';
+import { useState } from 'react';
+import { Loader2, Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-
-import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-  DialogDescription,
-  DialogFooter,
-} from '@/components/ui/dialog';
+import ResponsiveModal from '@/components/responsive-modal';
+import Money from '@/components/money';
+import type { Transaction } from '@/lib/types';
+import { formatDateShort } from '@/lib/utils';
 import { useRefreshContext } from '@/context/PageRefreshContext';
 
 interface DeleteConfirmationModalProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  transactionId: number | null;
+  transaction: Transaction | null;
 }
 
 export default function DeleteConfirmationModal({
   open,
   onOpenChange,
-  transactionId,
+  transaction,
 }: DeleteConfirmationModalProps) {
   const { triggerRefresh } = useRefreshContext();
+  const [deleting, setDeleting] = useState(false);
+  const [error, setError] = useState('');
+
+  const changeOpen = (next: boolean) => {
+    if (!deleting) onOpenChange(next);
+  };
 
   const handleDelete = async () => {
-    if (transactionId === null) return;
-
+    if (!transaction) return;
+    setDeleting(true);
+    setError('');
     try {
-      await api.delete(`/api/transactions/${transactionId}`);
+      await api.delete(`/api/transactions/${transaction.id}`);
+      setDeleting(false);
       onOpenChange(false);
       triggerRefresh();
-    } catch (error) {
-      console.error('Erro ao deletar transação:', error);
+    } catch (err) {
+      console.error('Erro ao excluir transação:', err);
+      setError('Não foi possível excluir. Tente novamente.');
+      setDeleting(false);
     }
   };
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent aria-describedby={undefined}>
-        <DialogHeader>
-          <DialogTitle>Confirmar Exclusão</DialogTitle>
-          <DialogDescription>
-            Tem certeza de que deseja excluir esta transação? Esta ação não pode
-            ser desfeita.
-          </DialogDescription>
-        </DialogHeader>
-        <DialogFooter>
-          <Button
-            variant="outline"
-            className="cursor-pointer"
-            onClick={() => onOpenChange(false)}
-          >
+    <ResponsiveModal
+      open={open}
+      onOpenChange={changeOpen}
+      title="Excluir transação?"
+      description="Esta ação não pode ser desfeita."
+      footer={
+        <>
+          <Button variant="outline" size="lg" onClick={() => changeOpen(false)} disabled={deleting}>
             Cancelar
           </Button>
-          <Button
-            variant="destructive"
-            className="cursor-pointer text-destructive-foreground hover:bg-destructive/75 hover:text-destructive-foreground/75"
-            onClick={handleDelete}
-          >
-            Excluir
+          <Button variant="destructive" size="lg" onClick={handleDelete} disabled={deleting}>
+            {deleting ? <Loader2 className="animate-spin" aria-hidden /> : <Trash2 aria-hidden />}
+            {deleting ? 'Excluindo…' : 'Excluir'}
           </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+        </>
+      }
+    >
+      {transaction && (
+        <div className="space-y-3">
+          <div className="flex items-start justify-between gap-3 rounded-lg border bg-muted/40 p-3">
+            <div className="min-w-0">
+              <p className="truncate font-medium">{transaction.description || transaction.category.name}</p>
+              <p className="text-sm text-muted-foreground tabular-nums">
+                {formatDateShort(transaction.transaction_date)} · {transaction.category.name}
+              </p>
+            </div>
+            <Money
+              value={transaction.amount}
+              tone={transaction.transaction_type}
+              signed
+              className="font-semibold"
+            />
+          </div>
+          {error && (
+            <p role="alert" className="text-sm text-destructive">
+              {error}
+            </p>
+          )}
+        </div>
+      )}
+    </ResponsiveModal>
   );
 }

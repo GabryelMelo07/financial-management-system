@@ -1,4 +1,4 @@
-export type Page = "dashboard" | "transactions" | "reports" | "insights";
+export type Page = "dashboard" | "transactions" | "reports";
 
 export type TransactionType = 'income' | 'expense';
 export type CategoryType = TransactionType;
