@@ -1,5 +1,5 @@
 from flask import request
-from flask_restx import Resource, Namespace, abort
+from flask_restx import Resource, Namespace, abort, marshal
 from app.models.transaction import Transaction, TransactionType
 from app.models.category import Category
 from app.schemas import transaction_model, transaction_list_model
@@ -104,12 +104,75 @@ class MonthlySummary(Resource):
             net_profit = income - expense
             profit_margin = round((net_profit / income) * 100, 2) if income else 0.0
 
+            # Mês em andamento: as comparações usam o mesmo intervalo de dias (1..hoje) nos meses de referência,
+            # senão um mês pela metade é comparado com um mês inteiro. Dia limitado ao tamanho do mês (31/03 -> 28/02).
+            today = datetime.now().date()
+            until_day = today.day if start_date <= today <= end_date else None
+
+            def same_days(start, end):
+                if until_day is None:
+                    return start, end
+                return start, start.replace(day=min(until_day, end.day))
+
+            # Totais do mês anterior inteiro (meta da projeção: "faltam X para igualar").
+            prev_full_income = get_sum('income', prev_start_date, prev_end_date)
+            prev_full_expense = get_sum('expense', prev_start_date, prev_end_date)
+
+            prev_start_date, prev_end_date = same_days(prev_start_date, prev_end_date)
             prev_income = get_sum('income', prev_start_date, prev_end_date)
             prev_expense = get_sum('expense', prev_start_date, prev_end_date)
             prev_net_profit = prev_income - prev_expense
             prev_profit_margin = round((prev_net_profit / prev_income) * 100, 2) if prev_income else 0.0
 
+            def count_income(start, end):
+                return db.session.query(func.count(Transaction.id)).filter(
+                    Transaction.transaction_type == 'income',
+                    Transaction.transaction_date >= start,
+                    Transaction.transaction_date <= end
+                ).scalar() or 0
+
+            # Atendimentos = lançamentos de receita; ticket médio = receita / atendimentos.
+            income_count = count_income(start_date, end_date)
+            prev_income_count = count_income(prev_start_date, prev_end_date)
+            average_ticket = income / income_count if income_count else 0.0
+            prev_average_ticket = prev_income / prev_income_count if prev_income_count else 0.0
+
+            # Mesmo mês do ano anterior (sazonalidade). 29/02 não é problema: month_bounds usa o mês inteiro.
+            ly_start_date, ly_end_date = same_days(*month_bounds(year - 1, month))
+            ly_income = get_sum('income', ly_start_date, ly_end_date)
+            ly_expense = get_sum('expense', ly_start_date, ly_end_date)
+            ly_net_profit = ly_income - ly_expense
+
+            top_expenses = Transaction.query.filter(
+                Transaction.transaction_type == 'expense',
+                Transaction.transaction_date >= start_date,
+                Transaction.transaction_date <= end_date
+            ).order_by(Transaction.amount.desc(), Transaction.id.desc()).limit(5).all()
+
             return {
+                # Dia até onde as comparações foram feitas (null = meses inteiros).
+                'comparison_until_day': until_day,
+                'income_count': income_count,
+                'average_ticket': round(average_ticket, 2),
+                'previous_month': {
+                    'start_date': str(prev_start_date),
+                    'total_income': round(prev_full_income, 2),
+                    'total_expense': -round(prev_full_expense, 2),
+                    'net_profit': round(prev_full_income - prev_full_expense, 2),
+                },
+                'last_year': {
+                    'start_date': str(ly_start_date),
+                    'end_date': str(ly_end_date),
+                    'total_income': round(ly_income, 2),
+                    'total_expense': -round(ly_expense, 2),
+                    'net_profit': round(ly_net_profit, 2),
+                    'differences': {
+                        'income_percent_change': calc_diff(income, ly_income),
+                        'expense_percent_change': calc_diff(expense, ly_expense),
+                        'net_profit_percent_change': calc_diff(net_profit, ly_net_profit),
+                    },
+                },
+                'top_expenses': marshal(top_expenses, transaction_model),
                 'type': summary_type,
                 'start_date': str(start_date),
                 'end_date': str(end_date),
@@ -122,6 +185,8 @@ class MonthlySummary(Resource):
                     'expense_percent_change': calc_diff(expense, prev_expense),
                     'net_profit_percent_change': calc_diff(net_profit, prev_net_profit),
                     'profit_margin_percent_change': calc_diff(profit_margin, prev_profit_margin),
+                    'income_count_percent_change': calc_diff(income_count, prev_income_count),
+                    'average_ticket_percent_change': calc_diff(average_ticket, prev_average_ticket),
                 }
             }
         else:

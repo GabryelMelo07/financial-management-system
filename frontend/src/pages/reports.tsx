@@ -2,7 +2,20 @@ import api from '@/lib/api';
 import { cn, formatCurrencyBRL, monthNames } from '@/lib/utils';
 import { useEffect, useMemo, useState } from 'react';
 import type { ChartsData, TransactionsSummary } from '@/lib/types';
-import { BarChart3, ChevronLeft, ChevronRight, DollarSign, PieChart, TrendingDown, TrendingUp } from 'lucide-react';
+import {
+  BarChart3,
+  ChevronLeft,
+  ChevronRight,
+  DollarSign,
+  History,
+  PieChart,
+  Receipt,
+  Target,
+  TrendingDown,
+  TrendingUp,
+  Users,
+  WalletCards,
+} from 'lucide-react';
 import { Bar, BarChart, CartesianGrid, XAxis, YAxis } from 'recharts';
 import {
   type ChartConfig,
@@ -18,7 +31,8 @@ import { Button } from '@/components/ui/button';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useRefreshContext } from '@/context/PageRefreshContext';
 import Money from '@/components/money';
-import StatCard from '@/components/stat-card';
+import StatCard, { ChangeIndicator } from '@/components/stat-card';
+import TransactionItem from '@/components/transaction-item';
 import PageHeader from '@/components/page-header';
 import EmptyState from '@/components/empty-state';
 import { useMediaQuery } from '@/lib/use-media-query';
@@ -282,6 +296,43 @@ export default function Reports() {
   const hasDaily = daily.some((d) => d.receita || d.despesa);
   const hasAnnual = annualIncome > 0 || annualExpense > 0;
 
+  // Projeção só no mês corrente e antes do último dia.
+  // ponytail: linear (receita até hoje ÷ dias corridos × dias do mês); só receita — despesas vêm em boletos
+  // concentrados e extrapolá-las distorce. Trocar por média de semanas anteriores se ficar impreciso.
+  const projection = (() => {
+    if (!summary || month !== today) return null;
+    const now = new Date();
+    const elapsed = now.getDate();
+    const days = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
+    if (elapsed >= days) return null;
+    return { income: (income / elapsed) * days, elapsed, days };
+  })();
+
+  const monthName = (ym: string) =>
+    new Date(Number(ym.slice(0, 4)), Number(ym.slice(5, 7)) - 1, 1).toLocaleDateString('pt-BR', { month: 'long' });
+  const prevMonthName = monthName(shiftMonth(month, -1));
+
+  // Mês em andamento: o backend compara só os mesmos dias (1..hoje); o rótulo diz isso.
+  const untilDay = summary?.comparison_until_day ?? null;
+  const days = untilDay === 1 ? '1º' : `1–${untilDay}`;
+  const shortMonth = (ym: string) =>
+    new Date(Number(ym.slice(0, 4)), Number(ym.slice(5, 7)) - 1, 1)
+      .toLocaleDateString('pt-BR', { month: 'short' })
+      .replace('.', '');
+  const changeLabel = untilDay ? `vs. ${days} ${shortMonth(shiftMonth(month, -1))}` : undefined;
+  const prevIncome = summary?.previous_month?.total_income ?? 0;
+
+  const lastYear = summary?.last_year;
+  const lastYearLabel = monthTitle(shiftMonth(month, -12));
+  const yoyRows = lastYear
+    ? [
+        { label: 'Receita', before: lastYear.total_income, now: income, tone: 'income' as const, change: lastYear.differences.income_percent_change, lowerIsBetter: false },
+        { label: 'Despesa', before: Math.abs(lastYear.total_expense), now: expense, tone: 'expense' as const, change: lastYear.differences.expense_percent_change, lowerIsBetter: true },
+        { label: 'Lucro', before: lastYear.net_profit, now: summary!.net_profit, tone: 'auto' as const, change: lastYear.differences.net_profit_percent_change, lowerIsBetter: false },
+      ]
+    : [];
+  const hasLastYear = yoyRows.some((r) => r.before !== 0);
+
   const categoryCard = (tone: 'income' | 'expense', className?: string) => (
     <Card className={className}>
       <CardHeader>
@@ -319,6 +370,7 @@ export default function Reports() {
           icon={DollarSign}
           value={summary ? <Money value={summary.net_profit} tone="auto" /> : <Skeleton className="h-9 w-40" />}
           change={diff?.net_profit_percent_change}
+          changeLabel={changeLabel}
           footer={
             <p className="text-sm text-muted-foreground">
               Margem de lucro{' '}
@@ -336,6 +388,7 @@ export default function Reports() {
           tone="income"
           value={summary ? <Money value={income} tone="income" /> : <Skeleton className="h-7 w-24" />}
           change={diff?.income_percent_change}
+          changeLabel={changeLabel}
         />
         <StatCard
           label="Despesa"
@@ -343,10 +396,121 @@ export default function Reports() {
           tone="expense"
           value={summary ? <Money value={expense} tone="expense" /> : <Skeleton className="h-7 w-24" />}
           change={diff?.expense_percent_change}
+          changeLabel={changeLabel}
           lowerIsBetter
         />
       </div>
 
+      {/* Operação: volume x valor por atendimento (+ projeção no mês corrente) */}
+      <div className={cn('grid grid-cols-2 gap-3 sm:gap-4 lg:gap-6', projection ? 'lg:grid-cols-4' : 'lg:grid-cols-2')}>
+        <StatCard
+          label="Atendimentos"
+          icon={Users}
+          value={summary ? (summary.income_count ?? 0).toLocaleString('pt-BR') : <Skeleton className="h-7 w-16" />}
+          change={diff?.income_count_percent_change}
+          changeLabel={changeLabel}
+          footer={<p className="text-xs text-muted-foreground">Lançamentos de receita</p>}
+        />
+        <StatCard
+          label="Ticket médio"
+          icon={Receipt}
+          value={summary ? <Money value={summary.average_ticket ?? 0} /> : <Skeleton className="h-7 w-24" />}
+          change={diff?.average_ticket_percent_change}
+          changeLabel={changeLabel}
+          footer={<p className="text-xs text-muted-foreground">Receita ÷ atendimentos</p>}
+        />
+        {projection && (
+          <StatCard
+            className="col-span-2"
+            label="Receita projetada no mês"
+            icon={Target}
+            tone="income"
+            value={<Money value={projection.income} tone="income" />}
+            footer={
+              <div className="space-y-1 text-sm text-muted-foreground">
+                <p>
+                  No ritmo atual ({projection.elapsed} de {projection.days} dias).
+                </p>
+                <p className="text-foreground">
+                  {income >= prevIncome ? (
+                    <>
+                      Já superou {prevMonthName} em <Money value={income - prevIncome} tone="income" className="font-semibold" />.
+                    </>
+                  ) : (
+                    <>
+                      Faltam <Money value={prevIncome - income} className="font-semibold" /> para igualar {prevMonthName}.
+                    </>
+                  )}
+                </p>
+              </div>
+            }
+          />
+        )}
+      </div>
+
+      {/* Sazonalidade e maiores gastos */}
+      <div className="grid gap-6 lg:grid-cols-2">
+        <Card>
+          <CardHeader>
+            <CardTitle>Comparado a {lastYearLabel.toLowerCase()}</CardTitle>
+            <CardDescription>
+              {untilDay ? `Mesmo período (dias ${days}) do ano anterior` : 'Mesmo mês do ano anterior'}
+            </CardDescription>
+          </CardHeader>
+          <CardContent>
+            {!summary ? (
+              <div className="space-y-4">
+                {[0, 1, 2].map((i) => (
+                  <Skeleton key={i} className="h-10 w-full" />
+                ))}
+              </div>
+            ) : hasLastYear ? (
+              <ul className="divide-y">
+                {yoyRows.map((row) => (
+                  <li key={row.label} className="flex items-center justify-between gap-3 py-3 first:pt-0 last:pb-0">
+                    <div className="min-w-0">
+                      <p className="font-medium">{row.label}</p>
+                      <p className="text-sm text-muted-foreground">
+                        Antes: <Money value={row.before} />
+                      </p>
+                    </div>
+                    <div className="flex flex-col items-end gap-1">
+                      <Money value={row.now} tone={row.tone} className="font-semibold" />
+                      <ChangeIndicator change={row.change} lowerIsBetter={row.lowerIsBetter} />
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <EmptyState icon={History} title={`Sem lançamentos em ${lastYearLabel.toLowerCase()}`} />
+            )}
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader>
+            <CardTitle>Maiores despesas do mês</CardTitle>
+            <CardDescription>Os 5 lançamentos de maior valor</CardDescription>
+          </CardHeader>
+          <CardContent>
+            {!summary ? (
+              <div className="space-y-4">
+                {[0, 1, 2].map((i) => (
+                  <Skeleton key={i} className="h-10 w-full" />
+                ))}
+              </div>
+            ) : summary.top_expenses?.length ? (
+              <div className="-my-3 divide-y">
+                {summary.top_expenses.map((t) => (
+                  <TransactionItem key={t.id} transaction={t} />
+                ))}
+              </div>
+            ) : (
+              <EmptyState icon={WalletCards} title="Nenhuma despesa no mês" />
+            )}
+          </CardContent>
+        </Card>
+      </div>
       {/* Receitas × despesas por dia */}
       <Card>
         <CardHeader>

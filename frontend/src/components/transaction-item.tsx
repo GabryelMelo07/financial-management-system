@@ -19,8 +19,9 @@ export default function TransactionItem({
   transaction: Transaction;
   /** Em listas agrupadas por dia a data já está no cabeçalho do grupo. */
   hideDate?: boolean;
-  onEdit: () => void;
-  onDelete: () => void;
+  /** Sem onEdit/onDelete a linha é só leitura (ex.: Relatórios). */
+  onEdit?: () => void;
+  onDelete?: () => void;
 }) {
   const isIncome = transaction.transaction_type === 'income';
   const Icon = isIncome ? ArrowUpRight : ArrowDownRight;
@@ -61,9 +62,11 @@ export default function TransactionItem({
         signed
         className="shrink-0 font-semibold"
       />
-      <div className="-mr-2">
-        <TransactionActions onEdit={onEdit} onDelete={onDelete} />
-      </div>
+      {onEdit && onDelete && (
+        <div className="-mr-2">
+          <TransactionActions onEdit={onEdit} onDelete={onDelete} />
+        </div>
+      )}
     </div>
   );
 }

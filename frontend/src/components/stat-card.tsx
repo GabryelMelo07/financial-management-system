@@ -39,9 +39,6 @@ export default function StatCard({
   footer?: ReactNode;
   className?: string;
 }) {
-  const good = change !== undefined && (lowerIsBetter ? change <= 0 : change >= 0);
-  const ChangeIcon = change !== undefined && change < 0 ? TrendingDown : TrendingUp;
-
   return (
     <Card className={cn('gap-3 p-4 sm:p-5', emphasis && 'p-5 sm:p-6', className)}>
       <div className="flex items-center justify-between gap-3">
@@ -64,22 +61,36 @@ export default function StatCard({
       </div>
 
       {change !== undefined && (
-        <p
-          className={cn(
-            'flex items-center gap-1 text-xs font-medium',
-            good ? 'text-income' : 'text-expense'
-          )}
-        >
-          <ChangeIcon className="size-3.5" aria-hidden />
-          <span className="tabular-nums">
-            {change > 0 ? '+' : change < 0 ? '−' : ''}
-            {Math.abs(change).toLocaleString('pt-BR', { maximumFractionDigits: 1 })}%
-          </span>
-          <span className="font-normal text-muted-foreground">{changeLabel}</span>
-        </p>
+        <ChangeIndicator change={change} label={changeLabel} lowerIsBetter={lowerIsBetter} />
       )}
 
       {footer}
     </Card>
+  );
+}
+
+/** Variação % com seta + cor (cor não é o único sinal: seta e sinal também). */
+export function ChangeIndicator({
+  change,
+  label,
+  lowerIsBetter = false,
+  className,
+}: {
+  change: number;
+  label?: string;
+  lowerIsBetter?: boolean;
+  className?: string;
+}) {
+  const good = lowerIsBetter ? change <= 0 : change >= 0;
+  const Icon = change < 0 ? TrendingDown : TrendingUp;
+  return (
+    <p className={cn('flex items-center gap-1 text-xs font-medium', good ? 'text-income' : 'text-expense', className)}>
+      <Icon className="size-3.5 shrink-0" aria-hidden />
+      <span className="tabular-nums">
+        {change > 0 ? '+' : change < 0 ? '−' : ''}
+        {Math.abs(change).toLocaleString('pt-BR', { maximumFractionDigits: 1 })}%
+      </span>
+      {label && <span className="font-normal text-muted-foreground">{label}</span>}
+    </p>
   );
 }
