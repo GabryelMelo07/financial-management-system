@@ -3,11 +3,6 @@
 
 @custom-variant dark (&:is(.dark *));
 
-/*
- * Tokens do tema — ver docs/plano-reestilizacao-frontend.md §4.2.
- * Componentes usam apenas classes de token (bg-primary, text-income...), nunca hex cru.
- * --brand (#ED2224) é exclusivo do logo; botões/foco usam --primary (#DC2626, AA com branco).
- */
 :root {
   --radius: 0.75rem;
 
