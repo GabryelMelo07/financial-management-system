@@ -21,11 +21,22 @@ jobs:
     steps:
       - name: Find running Bash console
         run: |
+          [ -n "$PA_USER" ] || { echo "::error::Variável PA_USER não definida"; exit 1; }
+          [ -n "$PA_DOMAIN" ] || { echo "::error::Variável PA_DOMAIN não definida"; exit 1; }
+          [ -n "$PA_TOKEN" ] || { echo "::error::Secret PA_API_TOKEN não definido"; exit 1; }
           api="https://$PA_HOST/api/v0/user/$PA_USER"
-          id=$(curl -sf -H "Authorization: Token $PA_TOKEN" "$api/consoles/" \
-            | jq -r '[.[] | select(.executable == "bash")][0].id // empty')
+          status=$(curl -s -o consoles.json -w '%{http_code}' -H "Authorization: Token $PA_TOKEN" "$api/consoles/")
+          echo "GET $api/consoles/ -> HTTP $status"
+          if [ "$status" != 200 ]; then
+            cat consoles.json; echo
+            echo "::error::API respondeu $status (401/403 = token/host errado, 404 = usuário/host errado)"
+            exit 1
+          fi
+          echo "Consoles encontrados:"
+          jq -r '.[] | "  id=\(.id) executable=\(.executable) name=\(.name)"' consoles.json
+          id=$(jq -r '[.[] | select(.executable | test("bash"))][0].id // empty' consoles.json)
           if [ -z "$id" ]; then
-            echo "::error::Nenhum console Bash aberto. Abra um em pythonanywhere.com > Consoles > Bash e rode o deploy de novo."
+            echo "::error::Nenhum console Bash na lista acima. Abra um em Consoles > Bash e rode de novo."
             exit 1
           fi
           echo "API=$api" >> "$GITHUB_ENV"
@@ -37,9 +48,11 @@ jobs:
           tag="${GITHUB_RUN_ID}x"
           cmd="cd ~/financial-management-system && git fetch origin master && git reset --hard origin/master && ~/.virtualenvs/flaskenv/bin/pip install -q -r backend/requirements.txt && echo DEPLOY_OK_${tag}\$((1+1)) || echo DEPLOY_FAIL_${tag}\$((1+1))"
           body=$(jq -n --arg input "$cmd"$'\n' '{input: $input}')
-          if ! curl -sf -X POST -H "Authorization: Token $PA_TOKEN" -H "Content-Type: application/json" \
-              -d "$body" "$API/consoles/$CONSOLE/send_input/" > /dev/null; then
-            echo "::error::Console $CONSOLE não aceitou o comando (provavelmente não iniciado). Abra-o no navegador e rode o deploy de novo."
+          status=$(curl -s -o send.json -w '%{http_code}' -X POST -H "Authorization: Token $PA_TOKEN" \
+            -H "Content-Type: application/json" -d "$body" "$API/consoles/$CONSOLE/send_input/")
+          if [ "$status" != 200 ]; then
+            cat send.json; echo
+            echo "::error::Console $CONSOLE recusou o comando (HTTP $status). Se diz 'not yet started', abra esse console no navegador e rode de novo."
             exit 1
           fi
 
